@@ -5,8 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+	AGENTS_SERVICE_CHANNEL,
+	AGENTS_SERVICE_SCHEMA,
 	agentHomeDir,
+	agentsProgress,
 	createSubagentTracker,
+	isAgentsService,
 	NOTIFICATION_SOURCE_EVENT,
 	readPresenceTasks,
 	SUBAGENT_DETAILS_ATTEMPTS,
@@ -676,4 +680,47 @@ test("coderabbit PR6 a late refusal for a merged-away continue id does not drop 
 	assert.equal(tracker.result("subagent_continue", refusal(WRITER_SURFACE_REFUSAL), true, "c2"), false, "a late duplicate for c2 is no change");
 	assert.equal(tracker.result("subagent_continue", taskResult("t2", { agent: "explore", status: "running", label: undefined }), false, "c4"), true);
 	assert.ok(tracker.agents(1_000).some((agent) => agent.task === "fourth pass"), "c4 kept its pending call: its row carries its label");
+});
+
+// Gentle Shell 5.0's agents service (gentle-shell-5-1 S5): lib/desktop-rpc-agents.ts
+// DesktopAgentsOwnerRead, restated: { sessionId, agents: DesktopAgentEntry[] }.
+const serviceEntry = (id: string, extra: Record<string, unknown> = {}) => ({ id, agent: "writer", status: "running", model: "m", lastStep: "running", usage: { total: 61_000, cost: 0.31 }, turns: 9, toolCalls: 23, activeTool: "edit", ...extra });
+
+test("the agents service names: Gentle Shell 5.0's channel and schema (S5)", () => {
+	assert.equal(AGENTS_SERVICE_CHANNEL, "gentle:desktop:agents-service");
+	assert.equal(AGENTS_SERVICE_SCHEMA, "gentle-pi.desktop-agents-service/v1");
+	const service = { schema: AGENTS_SERVICE_SCHEMA, read: () => ({}), observe: () => () => {}, dispose: () => {} };
+	assert.equal(isAgentsService(service), true);
+	assert.equal(isAgentsService({ ...service, schema: "gentle-pi.desktop-agents-service/v2" }), false, "another schema is not ours");
+	assert.equal(isAgentsService({ ...service, read: undefined }), false);
+	assert.equal(isAgentsService({ ...service, observe: undefined }), false);
+	assert.equal(isAgentsService(undefined), false);
+});
+
+test("agent progress from the service: tool, turns, tool calls, tokens and cost per task id, cleaned and bounded (S5)", () => {
+	const progress = agentsProgress({ sessionId: "s1", agents: [serviceEntry("t1"), serviceEntry("t2", { activeTool: undefined, turns: 0, toolCalls: undefined, usage: { total: 0, cost: 0 } })] }, "s1");
+	assert.deepEqual(progress.get("t1"), { tool: "edit", turns: 9, toolCalls: 23, tokens: 61_000, cost: 0.31 });
+	assert.deepEqual(progress.get("t2"), {}, "absent and zero parts are left out");
+	assert.equal(agentsProgress({ sessionId: "s2", agents: [serviceEntry("t1")] }, "s1").size, 0, "another session's read is ignored");
+	for (const odd of [undefined, null, "x", { sessionId: "s1" }, { sessionId: "s1", agents: "x" }]) assert.equal(agentsProgress(odd, "s1").size, 0, JSON.stringify(odd));
+	const bad = agentsProgress({ sessionId: "s1", agents: [null, { id: 7 }, serviceEntry("t3", { activeTool: "\u001b[31medit‮", turns: -1, toolCalls: 1.5, usage: { total: "many", cost: Number.NaN } })] }, "s1");
+	assert.deepEqual([...bad.keys()], ["t3"]);
+	assert.deepEqual(bad.get("t3"), { tool: "edit" }, "controls and bidi removed; bad numbers left out");
+	assert.equal(agentsProgress({ sessionId: "s1", agents: [serviceEntry("t4", { activeTool: "x".repeat(200) })] }, "s1").get("t4")?.tool?.length, 32);
+});
+
+test("the tracker carries progress onto live rows of the tasks it knows; finished and unknown tasks are left alone (S5)", () => {
+	const tracker = createSubagentTracker("s1", () => 100_000);
+	tracker.status(statusEvent("t1", "running", 1));
+	tracker.status(statusEvent("t2", "completed", 1));
+	const progress = agentsProgress({ sessionId: "s1", agents: [serviceEntry("t1"), serviceEntry("t2"), serviceEntry("t9")] }, "s1");
+	assert.equal(tracker.progress(progress), true);
+	const rows = tracker.agents(100_000);
+	assert.deepEqual(rows.find((row) => row.id === "task:t1")?.progress, { tool: "edit", turns: 9, toolCalls: 23, tokens: 61_000, cost: 0.31 });
+	assert.equal(rows.find((row) => row.id === "task:t2")?.progress, undefined, "a finished task shows no progress line");
+	assert.equal(tracker.progress(progress), false, "the same progress changes nothing");
+	assert.equal(tracker.progress(new Map([["t1", { tool: "bash", turns: 10 }]])), true);
+	assert.deepEqual(tracker.agents(100_000).find((row) => row.id === "task:t1")?.progress, { tool: "bash", turns: 10 });
+	assert.equal(tracker.progress(new Map()), true, "a task the service no longer lists loses its progress");
+	assert.equal(tracker.agents(100_000).find((row) => row.id === "task:t1")?.progress, undefined);
 });

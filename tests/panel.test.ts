@@ -3354,3 +3354,32 @@ test("context row without a known threshold or token counts is as before (S4)", 
 		for (const line of renderPanel({ session: { project: "p", contextPercent: 6, tokensUsed: 12_100, tokensMax: 200_000, compaction: 183_616 } }, width)) assert.ok(visibleWidth(line) <= width, `width ${width}`);
 	}
 });
+
+// Live subagent progress (gentle-shell-5-1 S5, design 03 option A).
+test("a running or waiting agent with progress gets a muted `↳` line: tool · turns · tokens · cost; the top rule sums the cost", () => {
+	const agents: PanelModel["agents"] = [
+		{ name: "explore", task: "Map CI workflow", state: "done", progress: { tool: "read", tokens: 9_000, cost: 0.02 } },
+		{ name: "verify", task: "Check PR 265", state: "running", progress: { tool: "bash", turns: 4, toolCalls: 6, tokens: 18_000, cost: 0.04 } },
+		{ name: "writer", task: "pin the Node version", state: "waiting", progress: { tool: "edit", turns: 9, toolCalls: 23, tokens: 61_000, cost: 0.31 } },
+		{ name: "sub", task: "subscription", state: "running", progress: { turns: 1, tokens: 2_000, cost: 0 } },
+		{ name: "lint", task: "no progress yet", state: "running" },
+	];
+	const lines = renderPanel({ session: { project: "p" }, agents }, 47);
+	const body = sectionBody(lines.map(plain), "agents");
+	assert.deepEqual(body.filter((line) => line.includes("↳")).map((line) => line.replace(/ +│$/, "")), ["│   ↳ bash · 4 turns · 18k · $0.04", "│   ↳ edit · 9 turns · 61k · $0.31", "│   ↳ 1 turn · 2k"]);
+	assert.equal(body.filter((line) => line.includes("↳")).length, 3, "finished and progress-less agents keep one row");
+	assert.ok(lines.map(plain).some((line) => /^╭─ agents ─+ \$0\.35 ─╮$/.test(line)), "the rule sums the listed agents' cost above 0");
+	const tool = lines.find((line) => plain(line).includes("↳ bash"))!;
+	assert.ok(tool.includes(`${palette.teal.join(";")}mbash`), "the tool in teal");
+	for (const width of [20, 34, 47]) for (const line of renderPanel({ session: { project: "p" }, agents }, width)) assert.ok(visibleWidth(line) <= width, `width ${width}`);
+	const free = renderPanel({ session: { project: "p" }, agents: [{ name: "a", task: "t", state: "running", progress: { turns: 2, cost: 0 } }] }, 47).map(plain);
+	assert.ok(free.some((line) => /^╭─ agents ─+╮$/.test(line)), "no cost above 0: no total");
+});
+
+test("/dock adds the tool calls to the progress line (S5)", () => {
+	const agents: PanelModel["agents"] = [{ name: "writer", task: "pin the Node version", state: "running", progress: { tool: "edit", turns: 9, toolCalls: 23, tokens: 61_000, cost: 0.31 } }];
+	const dock = renderDock({ session: { project: "p" }, agents }, 66, 200).lines.map(plain);
+	assert.ok(dock.some((line) => line.includes("↳ edit · 9 turns · 23 tools · 61k · $0.31")), dock.join("\n"));
+	const rail = renderPanel({ session: { project: "p" }, agents }, 64).map(plain);
+	assert.ok(rail.some((line) => line.includes("↳ edit · 9 turns · 61k · $0.31")) && !rail.some((line) => line.includes("23 tools")), "the rail leaves the tool calls to /dock");
+});

@@ -725,14 +725,40 @@ function agentTime(agent: AgentInfo, now?: number): string {
 	return now !== undefined && agentLive(agent) && agent.startedAt !== undefined && Number.isFinite(agent.startedAt) ? plainText(formatElapsed(now - agent.startedAt)) : "";
 }
 
-function agentsSection(agents: AgentInfo[], width: number, spinner?: number, cap = LIST_CAP, now?: number): Section | undefined {
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/**
+ * A live agent's progress line (gentle-shell-5-1 S5, design 03 option A): `  ↳ edit · 9 turns · 61k · $0.31`,
+ * the tool in teal and the rest muted, `· 23 tools` after the turns in /dock (`detail`); undefined without progress.
+ */
+function progressRow(agent: AgentInfo, width: number, detail: boolean): Row | undefined {
+	const progress = agent.progress;
+	if (!progress || !agentLive(agent)) return undefined;
+	const facts = [
+		...(progress.turns ? [plural(progress.turns, "turn")] : []),
+		...(detail && progress.toolCalls ? [plural(progress.toolCalls, "tool")] : []),
+		...(progress.tokens ? [formatTokens(progress.tokens)] : []),
+		...(progress.cost ? [`$${progress.cost.toFixed(2)}`] : []),
+	];
+	const pieces = [...(progress.tool ? [fg(palette.teal, progress.tool)] : []), ...facts.map((fact) => muted(fact))];
+	if (pieces.length === 0) return undefined;
+	return { text: ellipsize(`  ${fg(palette.faint, "↳")} ${pieces.join(muted(" · "))}`, width) };
+}
+
+function agentsSection(agents: AgentInfo[], width: number, spinner?: number, cap = LIST_CAP, now?: number, detail = false): Section | undefined {
 	if (agents.length === 0) return undefined;
-	const rows = agents.slice(0, cap).map((agent) => ({
-		text: item(agentGlyph(agent.state, spinner, agent.entrance), (rest) => agentRow(agent, agentText(agent.name, agent.task, agent.entrance), agentTime(agent, now), rest), width),
-		// A task waiting for the user stands out like a review that needs an OK (S87).
-		...(agent.state === "waiting" ? { highlight: true } : {}),
-	}));
-	return { title: "agents", color: palette.lilac, rows: [...rows, ...moreRow(agents.length - cap, width)] };
+	const rows = agents.slice(0, cap).flatMap((agent) => {
+		const row = {
+			text: item(agentGlyph(agent.state, spinner, agent.entrance), (rest) => agentRow(agent, agentText(agent.name, agent.task, agent.entrance), agentTime(agent, now), rest), width),
+			// A task waiting for the user stands out like a review that needs an OK (S87).
+			...(agent.state === "waiting" ? { highlight: true } : {}),
+		};
+		const progress = progressRow(agent, width, detail);
+		return progress ? [row, progress] : [row];
+	});
+	// The live subagents' cost so far (S5), on the top rule when above 0.
+	const cost = agents.reduce((sum, agent) => sum + (agentLive(agent) && agent.progress?.cost ? agent.progress.cost : 0), 0);
+	return { title: "agents", color: palette.lilac, ...(cost > 0 ? { right: muted(`$${cost.toFixed(2)}`) } : {}), rows: [...rows, ...moreRow(agents.length - cap, width)] };
 }
 
 /** Whether another session has agents that did not finish. */
@@ -1049,7 +1075,7 @@ function panelLines(moving: PanelModel, width: number, options: PanelOptions): s
 			odd: () => oddSection(model.odd, inner, shape.spacers, options.oddExpanded, !shape.rdd, shape.oddDetails),
 			rdd: () => (shape.rdd ? rddSection(model.rdd, model.footer?.rdd, inner, shape.spacers, model.spinner, shape.rddDetails, colors) : undefined),
 			ci: () => ((ciUrgent ? shape.ci : shape.settledCi) ? ciSection(model.ci, inner, shape.ciDetails, model.spinner) : undefined),
-			agents: () => model.agents && agentsSection(model.agents, inner, model.spinner, options.listsExpanded ? Infinity : LIST_CAP, options.now),
+			agents: () => model.agents && agentsSection(model.agents, inner, model.spinner, options.listsExpanded ? Infinity : LIST_CAP, options.now, options.listsExpanded),
 			sessions: () => (shape.sessions ? sessionsSection(model.sessions, inner, model.spinner, options.listsExpanded ? Infinity : SESSIONS_CAP, colors) : undefined),
 			todo: () => (model.todo && todoSection(model.todo, inner, options.todoExpanded, model.spinner, false, colors, accent)) || emptyTodoSection(inner),
 			changes: () => (shape.changes ? model.changes && changesSection(model.changes, inner, options.listsExpanded ? Infinity : LIST_CAP) : undefined),

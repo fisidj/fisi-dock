@@ -41,7 +41,7 @@ import { reduceSettings, renderSettings, settingsAction, type SettingsAction, ty
 import { skillsFromCommands } from "../lib/skills.ts";
 import { createSlotTakeover, EMPTIED_PARTS, emptyPart, railOwnsHost, SIDEBAR_STATE } from "../lib/slot.ts";
 import { renderStrip } from "../lib/strip.ts";
-import { agentHomeDir, createSubagentTracker, NOTIFICATION_SOURCE_EVENT, readPresenceTasks, SUBAGENT_DETAILS_DELAY_MS } from "../lib/subagents.ts";
+import { AGENTS_SERVICE_CHANNEL, agentHomeDir, agentsProgress, type AgentsService, createSubagentTracker, isAgentsService, NOTIFICATION_SOURCE_EVENT, readPresenceTasks, SUBAGENT_DETAILS_DELAY_MS } from "../lib/subagents.ts";
 import { frameUserLines, installUserFrame, USER_FRAME_HOOK } from "../lib/user-frame.ts";
 import { renderWelcomeCard, shellVersion } from "../lib/welcome-card.ts";
 
@@ -596,6 +596,31 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 		};
 		attempt(() => (pi.events as { emit?(channel: string, data: unknown): void }).emit?.(HOST_UI_CHANNEL, { context: ctx, respond }));
 	};
+	// Live subagent progress (gentle-shell-5-1 S5): Gentle Shell 5.0's agents service, asked
+	// once like the mode adapter; it answers within the emit. Only read() is used, on the
+	// answer and on each change it observes (its own pace, at most every 500 ms), never
+	// while drawing. No answer or another schema: the agents look as before.
+	let agentsService: AgentsService | undefined;
+	let unobserveAgents: (() => void) | undefined;
+	const readProgress = () => {
+		const service = agentsService;
+		if (!service || disposed) return;
+		const read = attempt(() => service.read());
+		if (attempt(() => subagents.progress(agentsProgress(read, sessionId))) === true) syncAgents();
+	};
+	const readAgentsService = () => {
+		if (disposed || agentsService) return;
+		const respond = (value: unknown) => {
+			if (disposed || agentsService || !isAgentsService(value)) {
+				attempt(() => (value as { dispose?(): void } | undefined)?.dispose?.());
+				return;
+			}
+			agentsService = value;
+			unobserveAgents = attempt(() => value.observe(() => readProgress()));
+			readProgress();
+		};
+		attempt(() => (pi.events as { emit?(channel: string, data: unknown): void }).emit?.(AGENTS_SERVICE_CHANNEL, { context: ctx, respond }));
+	};
 	return {
 		store,
 		cwd,
@@ -663,6 +688,7 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 		// still running when Fisi Dock loaded (a /reload) show from it; events
 		// that arrived first win, and a missing or unreadable file changes nothing.
 		readSubagents: () => {
+			readAgentsService();
 			void readPresenceTasks(presenceHome(), sessionId).then((tasks) => {
 				if (!disposed && subagents.seed(tasks)) syncAgents();
 			}).catch(() => {});
@@ -717,6 +743,9 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 			disposed = true;
 			attempt(() => unobserveMode?.());
 			attempt(() => unobserveProfile?.());
+			attempt(() => unobserveAgents?.());
+			attempt(() => agentsService?.dispose?.());
+			agentsService = undefined;
 			attempt(() => modeAdapter?.dispose());
 			modeAdapter = undefined;
 			host = undefined;
