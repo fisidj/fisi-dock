@@ -407,6 +407,18 @@ test("session profile row: Gentle Shell's label with the cost flush right; witho
 	assert.match(long.find((line) => line.includes("profile"))!, /^│ profile  a-very-long-profile-name-t… \$0\.127 │$/, "the profile is cut before the cost");
 });
 
+test("Controlled Engineering on the profile row: `· controlled` in teal, `· ctrl` when short, then dropped before the cost (gentle-shell-5-1 S3)", () => {
+	const row = (profile: string, width: number, controlled = true) =>
+		renderPanel({ session: { project: "p", profile, controlled }, footer: { cost: 0.012 } }, width).find((line) => plain(line).includes("profile"))!;
+	assert.match(plain(row("claude", 47)), /^│ profile  claude · controlled +\$0\.012 │$/);
+	assert.ok(row("claude", 47).includes(`${palette.teal.join(";")}mcontrolled`), "controlled is teal");
+	assert.match(plain(row("claude (session)", 47)), /^│ profile  claude \(session\) · ctrl +\$0\.012 │$/);
+	assert.match(plain(row("claude-opus-team", 47)), /^│ profile  claude-opus-team · ctrl +\$0\.012 │$/);
+	assert.match(plain(row("claude-opus-team (session)", 47)), /^│ profile  claude-opus-team \(session\) +\$0\.012 │$/, "dropped before the cost");
+	assert.match(plain(row("claude", 47, false)), /^│ profile  claude +\$0\.012 │$/, "off: as today");
+	for (const width of [20, 30, 47]) assert.equal(visibleWidth(row("claude-opus-team (session)", width)), width);
+});
+
 // --- the grouped session section (design session-section/02, artboard 02) -----------------
 
 /** The artboard's states (a)-(e), as its script draws them; (a) is the user's setup with 3 saves. */
@@ -3309,3 +3321,84 @@ test("S1 the panel digest changes with the sessions", () => {
 	assert.notEqual(panelDigest(withSessions([STRAY])), panelDigest(withSessions(undefined)));
 });
 
+
+// Gentle Shell 5.1's "N to compact" (gentle-shell-5-1 S4, design 01 option A).
+test("context row with a compaction threshold: one `┃` at the threshold, no 60%/85% marks, `N to compact` on one row at 47 columns", () => {
+	const session = (tokensUsed: number, compaction: number | "off") =>
+		sectionBody(renderPanel({ session: { project: "p", contextPercent: (tokensUsed / 200_000) * 100, tokensUsed, tokensMax: 200_000, compaction } }, 47), "session");
+	const row = session(12_100, 183_616).find((line) => line.includes("context"))!;
+	assert.match(row, /^│ context  ━[─]+┃[─]* 6% · 172k to compact │$/);
+	assert.ok(!row.includes("┼"), "the threshold replaces the 60%/85% marks");
+	assert.equal(visibleWidth(row), 47);
+	assert.equal(session(12_100, 183_616).filter((line) => line.includes("to compact")).length, 1, "one row");
+	assert.match(session(168_000, 183_616).find((line) => line.includes("context"))!, / 84% · 15\.6k to compact │$/);
+	assert.match(session(190_000, 183_616).find((line) => line.includes("context"))!, / 95% · 0 to compact │$/);
+	const off = session(80_000, "off").find((line) => line.includes("context"))!;
+	assert.match(off, / 40% · compact off │$/);
+	assert.ok(off.includes("┼") && !off.includes("┃"), "off keeps the 60%/85% marks");
+});
+
+test("context headroom colors: muted with more than 20% of the window left, amber at 20% or less, red at 0 (S4)", () => {
+	const row = (tokensUsed: number) =>
+		renderPanel({ session: { project: "p", contextPercent: (tokensUsed / 200_000) * 100, tokensUsed, tokensMax: 200_000, compaction: 183_616 } }, 47).find((line) => plain(line).includes("context"))!;
+	assert.ok(row(12_100).includes(`${palette.muted.join(";")}m172k to compact`));
+	assert.ok(row(150_000).includes(`${palette.amber.join(";")}m33.6k to compact`));
+	assert.ok(row(190_000).includes(`${palette.red.join(";")}m0 to compact`));
+});
+
+test("context row without a known threshold or token counts is as before (S4)", () => {
+	const lines = (session: PanelModel["session"]) => sectionBody(renderPanel({ session }, 47), "session").find((line) => line.includes("context"))!;
+	assert.equal(lines({ project: "p", contextPercent: 5, tokensUsed: 53_500, tokensMax: 1_000_000 }), lines({ project: "p", contextPercent: 5, tokensUsed: 53_500, tokensMax: 1_000_000, compaction: undefined }));
+	assert.match(lines({ project: "p", contextPercent: 5, compaction: 983_616 }), / 5% used │$/, "no token counts: no headroom");
+	for (const width of [30, 34, 47, 55]) {
+		for (const line of renderPanel({ session: { project: "p", contextPercent: 6, tokensUsed: 12_100, tokensMax: 200_000, compaction: 183_616 } }, width)) assert.ok(visibleWidth(line) <= width, `width ${width}`);
+	}
+});
+
+// Live subagent progress (gentle-shell-5-1 S5, design 03 option A).
+test("a running or waiting agent with progress gets a muted `↳` line: tool · turns · tokens · cost; the top rule sums the cost", () => {
+	const agents: PanelModel["agents"] = [
+		{ name: "explore", task: "Map CI workflow", state: "done", progress: { tool: "read", tokens: 9_000, cost: 0.02 } },
+		{ name: "verify", task: "Check PR 265", state: "running", progress: { tool: "bash", turns: 4, toolCalls: 6, tokens: 18_000, cost: 0.04 } },
+		{ name: "writer", task: "pin the Node version", state: "waiting", progress: { tool: "edit", turns: 9, toolCalls: 23, tokens: 61_000, cost: 0.31 } },
+		{ name: "sub", task: "subscription", state: "running", progress: { turns: 1, tokens: 2_000, cost: 0 } },
+		{ name: "lint", task: "no progress yet", state: "running" },
+	];
+	const lines = renderPanel({ session: { project: "p" }, agents }, 47);
+	const body = sectionBody(lines.map(plain), "agents");
+	assert.deepEqual(body.filter((line) => line.includes("↳")).map((line) => line.replace(/ +│$/, "")), ["│   ↳ bash · 4 turns · 18k · $0.04", "│   ↳ edit · 9 turns · 61k · $0.31", "│   ↳ 1 turn · 2k"]);
+	assert.equal(body.filter((line) => line.includes("↳")).length, 3, "finished and progress-less agents keep one row");
+	assert.ok(lines.map(plain).some((line) => /^╭─ agents ─+ \$0\.35 ─╮$/.test(line)), "the rule sums the listed agents' cost above 0");
+	const tool = lines.find((line) => plain(line).includes("↳ bash"))!;
+	assert.ok(tool.includes(`${palette.teal.join(";")}mbash`), "the tool in teal");
+	for (const width of [20, 34, 47]) for (const line of renderPanel({ session: { project: "p" }, agents }, width)) assert.ok(visibleWidth(line) <= width, `width ${width}`);
+	const free = renderPanel({ session: { project: "p" }, agents: [{ name: "a", task: "t", state: "running", progress: { turns: 2, cost: 0 } }] }, 47).map(plain);
+	assert.ok(free.some((line) => /^╭─ agents ─+╮$/.test(line)), "no cost above 0: no total");
+});
+
+test("/dock adds the tool calls to the progress line (S5)", () => {
+	const agents: PanelModel["agents"] = [{ name: "writer", task: "pin the Node version", state: "running", progress: { tool: "edit", turns: 9, toolCalls: 23, tokens: 61_000, cost: 0.31 } }];
+	const dock = renderDock({ session: { project: "p" }, agents }, 66, 200).lines.map(plain);
+	assert.ok(dock.some((line) => line.includes("↳ edit · 9 turns · 23 tools · 61k · $0.31")), dock.join("\n"));
+	const rail = renderPanel({ session: { project: "p" }, agents }, 64).map(plain);
+	assert.ok(rail.some((line) => line.includes("↳ edit · 9 turns · 61k · $0.31")) && !rail.some((line) => line.includes("23 tools")), "the rail leaves the tool calls to /dock");
+});
+
+test("short screens: the `↳` progress lines go with the other detail lines; the cost stays on the rule (S5)", () => {
+	const progress = { tool: "edit", turns: 9, tokens: 61_000, cost: 0.31 };
+	const model: PanelModel = { session: { project: "p", contextPercent: 5 }, agents: ["a", "b", "c", "d"].map((name) => ({ name, task: `task ${name}`, state: "running" as const, progress })) };
+	const natural = renderPanel(model, 45).length;
+	assert.equal(renderRail(model, 47, { maxRows: natural }).map(plain).filter((line) => line.includes("↳")).length, 4, "they fit: they stay");
+	const short = renderRail(model, 47, { maxRows: natural - 2 }).map(plain);
+	assert.equal(short.filter((line) => line.includes("↳")).length, 0, short.join("\n"));
+	assert.ok(short.some((line) => /agents ─+ \$1\.24 ─╮/.test(line)), "the total stays");
+});
+
+test("headroom color boundaries: 20% of the window left is amber, one token more is muted; 1 left is amber, 0 is red (S4)", () => {
+	const row = (tokensUsed: number) =>
+		renderPanel({ session: { project: "p", contextPercent: (tokensUsed / 200_000) * 100, tokensUsed, tokensMax: 200_000, compaction: 183_616 } }, 47).find((line) => plain(line).includes("context"))!;
+	assert.ok(row(143_615).includes(`${palette.muted.join(";")}m40k to compact`), "40,001 left: muted");
+	assert.ok(row(143_616).includes(`${palette.amber.join(";")}m40k to compact`), "40,000 left: amber");
+	assert.ok(row(183_615).includes(`${palette.amber.join(";")}m1 to compact`), "1 left: amber");
+	assert.ok(row(183_616).includes(`${palette.red.join(";")}m0 to compact`), "0 left: red");
+});

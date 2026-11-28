@@ -14,6 +14,7 @@ import {
 	sessionSnapshot,
 	sessionTokens,
 	sessionUsage,
+	compactionThreshold,
 	todoFromProgress,
 	todoFromState,
 	todoStateFromEntries,
@@ -434,4 +435,39 @@ test("todo progress that still matches the list does not count dropped tasks as 
 	const withOpen = todoFromProgress({ sessionId: "s1", done: 1, total: 4, current: "Task 2" }, "s1", todoFromState({ tasks: tasks(["done", "in_progress", "dropped", "pending"]) }));
 	assert.equal(withOpen?.next, "Task 4");
 	assert.equal(withOpen?.more, 0, "Task 2 is active, Task 4 is next, Task 3 is dropped");
+});
+
+// Gentle Shell 5.1's lib/compaction-threshold.ts, copied (gentle-shell-5-1 S4): the token
+// count at which Pi compacts, from Pi's settings; "off" when disabled; undefined when unknown.
+test("compaction threshold: window minus the reserve, as Gentle Shell 5.1 resolves it (S4)", () => {
+	const model = { provider: "anthropic", id: "claude-opus" };
+	assert.equal(compactionThreshold({}, model, 200_000), 200_000 - 16_384, "default reserve");
+	assert.equal(compactionThreshold({ compaction: {} }, model, 200_000), 183_616);
+	assert.equal(compactionThreshold({ compaction: { reserveTokens: 30_000 } }, model, 200_000), 170_000);
+	assert.equal(compactionThreshold({ compaction: { reserveTokens: 30_000, modelOverrides: { "anthropic/claude-opus": { reserveTokens: 50_000 } } } }, model, 200_000), 150_000, "a model override wins");
+	assert.equal(compactionThreshold({ compaction: { modelOverrides: { "other/x": { reserveTokens: 50_000 } } } }, model, 200_000), 183_616, "another model's override does not apply");
+	assert.equal(compactionThreshold({ compaction: { enabled: false } }, model, 200_000), "off");
+	assert.equal(compactionThreshold({ compaction: { enabled: false } }, model, undefined), "off", "off needs no window");
+});
+
+test("compaction threshold: anything Pi would reject or cannot know is unknown (S4)", () => {
+	const model = { provider: "anthropic", id: "claude-opus" };
+	for (const settings of [
+		undefined,
+		null,
+		"x",
+		{ compaction: "x" },
+		{ compaction: { enabled: "yes" } },
+		{ compaction: { reserveTokens: -1 } },
+		{ compaction: { reserveTokens: 1.5 } },
+		{ compaction: { keepRecentTokens: "many" } },
+		{ compaction: { modelOverrides: "x" } },
+		{ compaction: { modelOverrides: { "anthropic/claude-opus": "x" } } },
+		{ compaction: { modelOverrides: { "anthropic/claude-opus": { reserveTokens: "x" } } } },
+	]) {
+		assert.equal(compactionThreshold(settings, model, 200_000), undefined, JSON.stringify(settings));
+	}
+	assert.equal(compactionThreshold({}, model, undefined), undefined, "no window");
+	assert.equal(compactionThreshold({}, model, 0), undefined);
+	assert.equal(compactionThreshold({}, undefined, 200_000), 183_616, "no model: no override, the ordinary reserve");
 });

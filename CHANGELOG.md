@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Tokens left before compaction, the number Gentle Shell 5.1 shows as `N to compact` in the status bar Fisi Dock replaces: the `context` row reads `6% · 172k to compact` (muted, amber at 20% of the window or less, red at 0) with a mark on the meter where compaction starts, or `compact off` when auto-compaction is disabled; the narrow top row adds ` · 172k` after the percent. Worked out from Pi's settings the way Gentle Shell does.
+- Live subagent progress from Gentle Shell 5.0's agents service: a line under each running or waiting agent with the tool it runs, its turns, tokens and cost (`↳ edit · 9 turns · 61k · $0.31`), its tool calls in `/dock`, and the agents' total cost on the section's top rule. Fisi Dock only reads the service.
+- Gentle Shell 5.1's Controlled Engineering on the profile row: `claude · controlled` (`· ctrl` when short).
+
+### Changed
+
+- Tested with Gentle Shell 5.1.0.
+- The profile row updates as soon as the profile changes, through Gentle Shell 5.1's profile observers.
+
+### Fixed
+
+- In Gentle Shell 5.1's follow mode (`GENTLE_PI_PROFILE_FOLLOW=1`) the profile row no longer shows the profile recorded at startup, which Gentle Shell ignores there; only a profile chosen for this session shows.
+
 ## 0.6.0
 
 ### Added

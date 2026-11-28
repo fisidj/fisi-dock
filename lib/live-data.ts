@@ -45,6 +45,39 @@ export function sessionUsage(usage: { tokens: number | null; contextWindow: numb
 	return { contextPercent: percent, ...(tokens !== undefined && window ? { tokensUsed: tokens, tokensMax: window } : {}) };
 }
 
+const tokenCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * The token count at which Pi compacts (gentle-shell-5-1 S4), as Gentle Shell
+ * 5.1's lib/compaction-threshold.ts resolves it, copied: `window` minus the
+ * reserve (`compaction.reserveTokens`, a `compaction.modelOverrides["provider/id"]`
+ * entry winning, default 16,384); "off" when `compaction.enabled` is false;
+ * undefined for anything Pi would reject or a missing window.
+ */
+export function compactionThreshold(settings: unknown, model: { provider?: unknown; id?: unknown } | undefined, window: number | undefined): number | "off" | undefined {
+	const value = record(settings);
+	if (!value) return undefined;
+	const compaction = value.compaction ?? {};
+	const config = record(compaction);
+	if (!config) return undefined;
+	const enabled = config.enabled ?? true;
+	if (enabled === false) return "off";
+	if (enabled !== true || !tokenCount(window) || window === 0) return undefined;
+	const overrides = config.modelOverrides;
+	if (overrides != null && !record(overrides)) return undefined;
+	const override = model && overrides != null ? (overrides as Record<string, unknown>)[`${String(model.provider)}/${String(model.id)}`] : undefined;
+	if (override !== undefined && !record(override)) return undefined;
+	const valid = (setting: unknown) => setting === undefined || tokenCount(setting);
+	const pick = (field: "reserveTokens" | "keepRecentTokens", fallback: number): number | undefined => {
+		const ordinary = config[field];
+		const selected = (override as Record<string, unknown> | undefined)?.[field];
+		return valid(ordinary) && valid(selected) ? ((selected ?? ordinary ?? fallback) as number) : undefined;
+	};
+	const reserve = pick("reserveTokens", 16_384);
+	if (reserve === undefined || pick("keepRecentTokens", 20_000) === undefined) return undefined;
+	return window - reserve;
+}
+
 /** Same rule as Gentle Shell's sessionCost: the sum of assistant message costs. */
 export function sessionCost(entries: readonly unknown[]): number {
 	let total = 0;
@@ -257,9 +290,11 @@ export interface LiveParts {
 	rdd?: "on" | "off";
 	branch?: string;
 	ahead?: number;
-	usage?: Pick<SessionInfo, "contextPercent" | "tokensUsed" | "tokensMax">;
+	usage?: Pick<SessionInfo, "contextPercent" | "tokensUsed" | "tokensMax" | "compaction">;
 	/** Gentle Shell's agent-model profile label (S99), from lib/profile.ts readSessionProfile. */
 	profile?: string;
+	/** The profile enables Controlled Engineering (gentle-shell-5-1 S3), from lib/profile.ts readControlledEngineering. */
+	controlled?: boolean;
 	todo?: TodoInfo;
 	odd?: OddInfo;
 	agents?: AgentInfo[];
@@ -410,6 +445,7 @@ function snapshotOf(parts: LiveParts, now: number): PanelModel {
 		...(parts.ahead !== undefined ? { ahead: parts.ahead } : {}),
 		...parts.usage,
 		...(parts.profile ? { profile: parts.profile } : {}),
+		...(parts.profile && parts.controlled ? { controlled: true } : {}),
 		...(parts.mcp ? { mcp: parts.mcp } : {}),
 		...(parts.memory ? { memory: parts.memory } : {}),
 		...(parts.skills ? { skills: { list: parts.skills, ...(parts.skillsOpen ? { open: true } : {}), ...(parts.skillsKey ? { key: parts.skillsKey } : {}) } } : {}),

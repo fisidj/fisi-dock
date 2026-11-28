@@ -16,6 +16,10 @@ import { SIDEBAR_CACHE, SIDEBAR_STATE } from "../lib/slot.ts";
 import { visibleWidth } from "../lib/text.ts";
 import { frameUserLines, USER_FRAME_HOOK } from "../lib/user-frame.ts";
 
+// The profile tests expect Gentle Shell's default (freeze) mode; an inherited
+// GENTLE_PI_PROFILE_FOLLOW must not change them.
+delete process.env.GENTLE_PI_PROFILE_FOLLOW;
+
 const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
 /** The wide rail's first two columns (sidebar-chrome): the divider, a neutral gray `│` or a blank where it fades out, then a blank. */
 const RAIL_PREFIX = /^(?:\x1b\[38;2;(\d+);\1;\1m│\x1b\[39m| ) /;
@@ -169,7 +173,7 @@ function simulate(
 	(pi.events as { emit?: (channel: string, data: unknown) => void }).emit = emitEvent;
 	fisiDock(pi as never);
 	const setEditor = (factory: unknown) => void (editorFactory = factory);
-	return { startHeader, parts, gentleHeader, gentleFooter, gentleParts, widgets, placements, commands, shortcuts, customs, notices, themes, selects, picks, ctx, tui, emit, emitEvent, handlers, channels, editorSets, setEditor };
+	return { pi: pi as Record<string, unknown>, startHeader, parts, gentleHeader, gentleFooter, gentleParts, widgets, placements, commands, shortcuts, customs, notices, themes, selects, picks, ctx, tui, emit, emitEvent, handlers, channels, editorSets, setEditor };
 }
 
 test("the extension takes over the header and Status slots and restores both on shutdown", () => {
@@ -348,6 +352,26 @@ test("nothing of pi-lens or the fork is read: no pilens:* channel, no lens hand-
 	assert.equal(sim.handlers.get("input"), undefined);
 	assert.equal((globalThis as Record<symbol, unknown>)[Symbol.for("gentle-pi.fisi-bridge")], undefined, "Fisi Dock never creates the fork's registry");
 	sim.emit("session_shutdown");
+});
+
+test("Pi's compaction settings give the top row its tokens left before compaction; no getSettings leaves the row as before (gentle-shell-5-1 S4)", async () => {
+	const git: Record<string, string> = { "rev-parse --abbrev-ref HEAD": "main\n", "status --porcelain=v1 -z": "", "diff --numstat -z HEAD": "" };
+	const exec: Exec = async (_command, args) => (git[args.join(" ")] === undefined ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: git[args.join(" ")], stderr: "" });
+	for (const [settings, expected] of [
+		[{ compaction: { reserveTokens: 16_384 } }, " app · main  ▰▰▱▱ 40% · 584k  $0.000"],
+		[{ compaction: { enabled: false } }, " app · main  ▰▰▱▱ 40% · off  $0.000"],
+		[undefined, " app · main  ▰▰▱▱ 40%  $0.000"],
+	] as const) {
+		const sim = simulate("E:\\DEV\\app", { ownsHost: () => false, exec });
+		if (settings) sim.pi.getSettings = () => settings;
+		sim.ctx.getContextUsage = (() => ({ tokens: 400_000, contextWindow: 1_000_000, percent: 40 })) as never;
+		sim.emit("session_start");
+		sim.widgets.get("fisi-dock")!(sim.tui);
+		const header = sim.parts.get("header") as { render(width: number): string[] };
+		await waitFor(() => plain(header.render(64)[0] ?? "").includes("main"));
+		assert.equal(plain(header.render(64)[0]), expected, JSON.stringify(settings));
+		sim.emit("session_shutdown");
+	}
 });
 
 test("without the wide rail (narrow fullscreen) the top row is Fisi Dock's own and the model line shows (S33, S8)", async () => {
@@ -4071,5 +4095,69 @@ test("peer-agents 02 S9 the narrow agents card shows a waiting session with its 
 	t.mock.timers.tick(1_000);
 	assert.ok(renders > before, "the time repaints while a session waits");
 	assert.match(card()[1], / 1:06 │$/, "the time followed the clock");
+	sim.emit("session_shutdown");
+});
+
+// Gentle Shell 5.0's agents service (gentle-shell-5-1 S5): asked once on pi.events, read on
+// its answer and on each change it observes; never cancel or thread; let go on shutdown.
+test("live subagent progress comes from Gentle Shell's agents service and goes with shutdown (gentle-shell-5-1 S5)", () => {
+	const sim = simulate("E:\\DEV\\app", { ownsHost: () => true });
+	let agents: unknown[] = [];
+	const observers = new Set<(sessionId: string) => void>();
+	const calls: string[] = [];
+	const service = {
+		schema: "gentle-pi.desktop-agents-service/v1",
+		read: () => ({ sessionId: "s1", agents }),
+		observe: (onChange: (sessionId: string) => void) => {
+			observers.add(onChange);
+			return () => {
+				calls.push("unobserve");
+				observers.delete(onChange);
+			};
+		},
+		cancel: () => {
+			calls.push("cancel");
+			return { kind: "not_found" };
+		},
+		thread: () => {
+			calls.push("thread");
+			return { kind: "not_found" };
+		},
+		dispose: () => calls.push("dispose"),
+	};
+	const asked: unknown[] = [];
+	const events = sim.pi.events as { on(channel: string, handler: (data: unknown) => void): () => void };
+	events.on("gentle:desktop:agents-service", (request) => {
+		asked.push(request);
+		(request as { respond(value: unknown): void }).respond(service);
+	});
+	sim.emit("session_start");
+	sim.widgets.get("fisi-dock")!(sim.tui);
+	assert.equal(asked.length, 1, "asked once");
+	assert.equal((asked[0] as { context?: unknown }).context, sim.ctx, "with this session's context");
+	sim.emitEvent("gentle-pi:notification:source", subagentEvent("t1", "running", 1));
+	const rail = () => (sim.parts.get("footer") as { render(width: number): string[] }).render(47).map(plain);
+	assert.ok(!rail().some((line) => line.includes("↳")), "no progress yet");
+	agents = [{ id: "t1", agent: "writer", status: "running", model: "m", lastStep: "running", usage: { total: 61_000, cost: 0.31 }, turns: 9, toolCalls: 23, activeTool: "edit" }];
+	for (const observer of observers) observer("s1");
+	assert.ok(rail().some((line) => line.includes("↳ edit · 9 turns · 61k · $0.31")), rail().join("\n"));
+	assert.ok(rail().some((line) => /╭─ agents ─+ \$0\.31 ─╮$/.test(line)), rail().filter((line) => line.includes("agents")).join("\n"));
+	sim.emit("session_shutdown");
+	assert.deepEqual(calls, ["unobserve", "dispose"], "never cancel or thread; unobserved and disposed on shutdown");
+	assert.equal(observers.size, 0);
+});
+
+test("an agents service of another schema is let go and the agents look as before (gentle-shell-5-1 S5)", () => {
+	const sim = simulate("E:\\DEV\\app", { ownsHost: () => true });
+	const calls: string[] = [];
+	const events = sim.pi.events as { on(channel: string, handler: (data: unknown) => void): () => void };
+	events.on("gentle:desktop:agents-service", (request) =>
+		(request as { respond(value: unknown): void }).respond({ schema: "gentle-pi.desktop-agents-service/v2", read: () => ({}), observe: () => () => {}, dispose: () => calls.push("dispose") }),
+	);
+	sim.emit("session_start");
+	sim.widgets.get("fisi-dock")!(sim.tui);
+	assert.deepEqual(calls, ["dispose"]);
+	sim.emitEvent("gentle-pi:notification:source", subagentEvent("t1", "running", 1));
+	assert.ok(!(sim.parts.get("footer") as { render(width: number): string[] }).render(47).map(plain).some((line) => line.includes("↳")));
 	sim.emit("session_shutdown");
 });

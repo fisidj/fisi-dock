@@ -12,8 +12,12 @@ export interface SessionInfo {
 	contextPercent?: number;
 	tokensUsed?: number;
 	tokensMax?: number;
+	/** Tokens at which Pi compacts, or "off" when auto-compaction is disabled (gentle-shell-5-1 S4, live-data compactionThreshold); unknown when absent. */
+	compaction?: number | "off";
 	/** Gentle Shell's agent-model profile label (S99, lib/profile.ts); no row when absent. */
 	profile?: string;
+	/** The profile enables Gentle Shell 5.1's Controlled Engineering (gentle-shell-5-1 S3): `· controlled` after it. */
+	controlled?: boolean;
 	/** Configured MCP servers in config order (S32): one row each; [] is no MCP config (a muted `none configured` row); no row while absent (not read yet). */
 	mcp?: McpServerInfo[];
 	/** Engram, the memory row of the connections group (lib/memory.ts); no row while absent (Pi's tool list unreadable). */
@@ -112,6 +116,20 @@ export interface AgentInfo {
 	model?: string;
 	/** Its reasoning effort, e.g. "high"; drawn after the model only. */
 	effort?: string;
+	/** Live progress of a running or waiting subagent task (gentle-shell-5-1 S5): a `↳` line under its row. */
+	progress?: AgentProgress;
+}
+
+/** A subagent's live progress from Gentle Shell 5.0's agents service; every part is optional and above 0. */
+export interface AgentProgress {
+	/** The tool it runs right now. */
+	tool?: string;
+	turns?: number;
+	toolCalls?: number;
+	/** Tokens billed to it so far. */
+	tokens?: number;
+	/** Dollars billed to it so far. */
+	cost?: number;
 }
 
 /** Another live Gentle Shell session with unfinished agents (peer-agents 02, lib/sessions.ts): one row of the sessions section. */

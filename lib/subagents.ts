@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { printable } from "./odd-detail.ts";
-import type { AgentInfo } from "./panel-model.ts";
+import type { AgentInfo, AgentProgress } from "./panel-model.ts";
 
 // Gentle Shell 4.6.0's subagent tasks (its `subagent_*` tools, extensions/
 // gentle-agents.ts) as agent rows (S87). The task store is private to that
@@ -65,6 +65,54 @@ export function clean(value: unknown, cap: number): string | undefined {
 const identity = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 512;
 
 // --- sources ---------------------------------------------------------------
+
+// Gentle Shell 5.0's agents service (gentle-shell-5-1 S5): the owner adapter Gentle Shell
+// Desktop discovers (lib/desktop-rpc-agents.ts), asked on `pi.events` with `{ context, respond }`.
+// Fisi Dock only reads it: never cancel, thread or any write.
+export const AGENTS_SERVICE_CHANNEL = "gentle:desktop:agents-service";
+export const AGENTS_SERVICE_SCHEMA = "gentle-pi.desktop-agents-service/v1";
+
+export interface AgentsService {
+	schema: string;
+	read(): unknown;
+	observe(onChange: (sessionId: string) => void): () => void;
+	dispose?(): void;
+}
+
+/** An adapter of the schema Fisi Dock knows, with the read and observe it uses. */
+export function isAgentsService(value: unknown): value is AgentsService {
+	const service = record(value);
+	return service?.schema === AGENTS_SERVICE_SCHEMA && typeof service.read === "function" && typeof service.observe === "function";
+}
+
+const progressCount = (value: unknown): number | undefined => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined);
+const progressCost = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined);
+
+/**
+ * Per task id, the live progress the service reports for `sessionId`'s agents:
+ * the running tool (model text, cleaned and bounded), turns, tool calls, tokens
+ * and cost; absent, zero or malformed parts are left out. Another session's read,
+ * or one of an unknown shape, gives nothing.
+ */
+export function agentsProgress(read: unknown, sessionId: string): Map<string, AgentProgress> {
+	const progress = new Map<string, AgentProgress>();
+	const value = record(read);
+	if (!value || value.sessionId !== sessionId || !Array.isArray(value.agents)) return progress;
+	for (const entry of value.agents) {
+		const agent = record(entry);
+		if (!agent || !identity(agent.id)) continue;
+		const usage = record(agent.usage);
+		const parts: AgentProgress = {
+			tool: clean(agent.activeTool, NAME_CAP),
+			turns: progressCount(agent.turns),
+			toolCalls: progressCount(agent.toolCalls),
+			tokens: progressCount(usage?.total),
+			cost: progressCost(usage?.cost),
+		};
+		progress.set(agent.id, Object.fromEntries(Object.entries(parts).filter(([, part]) => part !== undefined)) as AgentProgress);
+	}
+	return progress;
+}
 
 export interface SubagentStatus {
 	taskId: string;
@@ -240,6 +288,8 @@ interface Task {
 	endedAt?: number;
 	/** Presence file reads that looked for its model: at most SUBAGENT_DETAILS_ATTEMPTS. */
 	lookups: number;
+	/** Live progress from Gentle Shell 5.0's agents service (gentle-shell-5-1 S5). */
+	progress?: AgentProgress;
 }
 
 /** A subagent_run or subagent_continue call in flight, not yet matched to a task: a running row of its own. */
@@ -269,6 +319,8 @@ export interface SubagentTracker {
 	details(tasks: SeedTask[]): boolean;
 	/** The run settled: no call is in flight, so calls still unmatched go; true when any went. */
 	settle(): boolean;
+	/** The agents service's progress by task id (gentle-shell-5-1 S5): known tasks take theirs, the others lose any, and a task created later starts with the latest; true when a row changed. */
+	progress(byTask: Map<string, AgentProgress>): boolean;
 	/** Drops finished tasks older than the tail at `at`; true when any went. */
 	prune(at: number): boolean;
 	/** The tasks and in-flight calls as agent rows in creation order, finished ones only within the tail at `at`. */
@@ -296,6 +348,8 @@ const LIVE = new Set<TaskStatus>(["running", "waiting"]);
 export function createSubagentTracker(sessionId: string, now: () => number): SubagentTracker {
 	const tasks = new Map<string, Task>();
 	const pending: Pending[] = [];
+	/** The agents service's latest progress by task id, for tasks created after it reported them (S5). */
+	let latest = new Map<string, AgentProgress>();
 	let order = 0;
 	const describe = (known: Task, call: SubagentCall | undefined) => {
 		if (!call) return;
@@ -320,6 +374,7 @@ export function createSubagentTracker(sessionId: string, now: () => number): Sub
 	const adopt = (id: string, callId?: string, fromCall = true): Task => {
 		const known = tasks.get(id);
 		if (known) return known;
+		const reported = latest.get(id);
 		const at = fromCall ? pendingFor(id, callId) : -1;
 		const taken = at >= 0 ? pending.splice(at, 1)[0] : undefined;
 		const created: Task = {
@@ -332,6 +387,8 @@ export function createSubagentTracker(sessionId: string, now: () => number): Sub
 			provisional: taken !== undefined,
 			...(taken ? { calledAt: taken.at } : {}),
 		};
+		// The service may report a task before an event, the presence seed or a call creates it (S5).
+		if (reported) created.progress = { ...reported };
 		describe(created, taken?.call);
 		tasks.set(id, created);
 		return created;
@@ -386,6 +443,7 @@ export function createSubagentTracker(sessionId: string, now: () => number): Sub
 			...(startedAt !== undefined ? { startedAt } : {}),
 			...(clean(known.model, MODEL_CAP) !== undefined ? { model: clean(known.model, MODEL_CAP) } : {}),
 			...(clean(known.effort, NAME_CAP) !== undefined ? { effort: clean(known.effort, NAME_CAP) } : {}),
+			...(known.progress && LIVE.has(known.status) && Object.keys(known.progress).length > 0 ? { progress: { ...known.progress } } : {}),
 		};
 	};
 	/** Live (queued, running or waiting), no model yet, and reads of the presence file left for it. */
@@ -427,6 +485,11 @@ export function createSubagentTracker(sessionId: string, now: () => number): Sub
 					known.startedAt = undefined;
 					known.calledAt = now();
 					known.provisional = true;
+					// The previous run's tool no longer runs; the service reports the new run's (S5).
+					if (known.progress?.tool !== undefined) {
+						const { tool: _done, ...rest } = known.progress;
+						known.progress = rest;
+					}
 				}
 				return true;
 			}
@@ -515,6 +578,17 @@ export function createSubagentTracker(sessionId: string, now: () => number): Sub
 				}
 			}
 			return dropped;
+		},
+		progress(byTask) {
+			latest = byTask;
+			let changed = false;
+			for (const known of tasks.values()) {
+				const next = byTask.get(known.id);
+				if (JSON.stringify(next) === JSON.stringify(known.progress)) continue;
+				known.progress = next;
+				changed = true;
+			}
+			return changed;
 		},
 		agents(at) {
 			const rows: { order: number; row: AgentInfo }[] = [];

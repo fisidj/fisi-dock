@@ -8,6 +8,7 @@ import { headerPath, renderHeaderLine, renderNarrowHeader } from "../lib/header.
 import { readHeadsUpGit, readOddPlans } from "../lib/heads-up.ts";
 import {
 	agentsFromJobs,
+	compactionThreshold,
 	projectName,
 	sessionCost,
 	sessionTokens,
@@ -23,7 +24,7 @@ import { installLoadedBox } from "../lib/loaded-box.ts";
 import { FISI_DOCK_THEMES, type Look, lookKey, themeNameFor } from "../lib/look.ts";
 import { MCP_GRACE_MS, mcpConfigPaths, mcpServerStates, readMcpServerNames } from "../lib/mcp.ts";
 import { memoryCallEnd, memoryInfo, NO_MEMORY_CALLS } from "../lib/memory.ts";
-import { readSessionProfile } from "../lib/profile.ts";
+import { observeProfileBindings, profileConfigHome, readControlledEngineering, readSessionProfile, readSessionProfileName } from "../lib/profile.ts";
 import { createOddTracker, type OddTracker } from "../lib/odd-timeline.ts";
 import { readOrbMotion } from "../lib/orbs.ts";
 import { agentLive, renderAgentsCard, renderDock, renderRail, renderTodoCard } from "../lib/panel.ts";
@@ -40,7 +41,7 @@ import { reduceSettings, renderSettings, settingsAction, type SettingsAction, ty
 import { skillsFromCommands } from "../lib/skills.ts";
 import { createSlotTakeover, EMPTIED_PARTS, emptyPart, railOwnsHost, SIDEBAR_STATE } from "../lib/slot.ts";
 import { renderStrip } from "../lib/strip.ts";
-import { agentHomeDir, createSubagentTracker, NOTIFICATION_SOURCE_EVENT, readPresenceTasks, SUBAGENT_DETAILS_DELAY_MS } from "../lib/subagents.ts";
+import { AGENTS_SERVICE_CHANNEL, agentHomeDir, agentsProgress, type AgentsService, createSubagentTracker, isAgentsService, NOTIFICATION_SOURCE_EVENT, readPresenceTasks, SUBAGENT_DETAILS_DELAY_MS } from "../lib/subagents.ts";
 import { frameUserLines, installUserFrame, USER_FRAME_HOOK } from "../lib/user-frame.ts";
 import { renderWelcomeCard, shellVersion } from "../lib/welcome-card.ts";
 
@@ -519,7 +520,19 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 	// Agent-model profile (S99): an in-process read of Gentle Shell's registries,
 	// with the Pi reads and on the idle refresh, so a /gentle:profiles switch or
 	// clear shows within one tick.
-	const readProfile = () => apply({ profile: attempt(() => readSessionProfile(sessionId)) });
+	// Gentle Shell 5.1 (gentle-shell-5-1 S2, S3): its binding observers report a
+	// profile change at once, and profiles.json says whether the profile enables
+	// Controlled Engineering; older versions keep the refresh above.
+	const profileHome = attempt(() => profileConfigHome(process.env, homedir()));
+	const readProfile = () => {
+		const profile = attempt(() => readSessionProfile(sessionId));
+		const name = profile === undefined ? undefined : attempt(() => readSessionProfileName(sessionId));
+		const controlled = name !== undefined && profileHome !== undefined && attempt(() => readControlledEngineering(profileHome, name)) === true;
+		apply({ profile, controlled });
+	};
+	const unobserveProfile = attempt(() => observeProfileBindings(sessionId, () => {
+		if (!disposed) readProfile();
+	}));
 	// Idle refresh (S34a): with no run active and our panel, strip or header on
 	// screen (Gentle Shell's sidebar state on the host terminal), git changes,
 	// heads-up git data, plans and the MCP and Engram state are re-read. Through the same serial
@@ -583,6 +596,31 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 		};
 		attempt(() => (pi.events as { emit?(channel: string, data: unknown): void }).emit?.(HOST_UI_CHANNEL, { context: ctx, respond }));
 	};
+	// Live subagent progress (gentle-shell-5-1 S5): Gentle Shell 5.0's agents service, asked
+	// once like the mode adapter; it answers within the emit. Only read() is used, on the
+	// answer and on each change it observes (its own pace, at most every 500 ms), never
+	// while drawing. No answer or another schema: the agents look as before.
+	let agentsService: AgentsService | undefined;
+	let unobserveAgents: (() => void) | undefined;
+	const readProgress = () => {
+		const service = agentsService;
+		if (!service || disposed) return;
+		const read = attempt(() => service.read());
+		if (attempt(() => subagents.progress(agentsProgress(read, sessionId))) === true) syncAgents();
+	};
+	const readAgentsService = () => {
+		if (disposed || agentsService) return;
+		const respond = (value: unknown) => {
+			if (disposed || agentsService || !isAgentsService(value)) {
+				attempt(() => (value as { dispose?(): void } | undefined)?.dispose?.());
+				return;
+			}
+			agentsService = value;
+			unobserveAgents = attempt(() => value.observe(() => readProgress()));
+			readProgress();
+		};
+		attempt(() => (pi.events as { emit?(channel: string, data: unknown): void }).emit?.(AGENTS_SERVICE_CHANNEL, { context: ctx, respond }));
+	};
 	return {
 		store,
 		cwd,
@@ -606,6 +644,15 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 			return terminal?.[SIDEBAR_STATE] ? frameUserLines(render, width, look().colors, look().frames, look().accent) : render(width);
 		},
 		readPi: () => {
+			// Context usage, and the token count at which Pi compacts from its settings, as
+			// Gentle Shell 5.1's status bar does (gentle-shell-5-1 S4); unknown leaves it out.
+			const readUsage = () => {
+				const context = attempt(() => ctx.getContextUsage());
+				const usage = attempt(() => sessionUsage(context)) ?? {};
+				const window = context?.contextWindow ?? attempt(() => ctx.model?.contextWindow);
+				const compaction = attempt(() => compactionThreshold((pi as { getSettings?(): unknown }).getSettings?.(), ctx.model, window));
+				return compaction === undefined || usage.contextPercent === undefined ? usage : { ...usage, compaction };
+			};
 			const entries = attempt(() => ctx.sessionManager.getEntries());
 			// Subscriptions (claude-bridge) record tokens at cost 0 (S37): the
 			// estimate prices them with Pi's registry (ModelRegistry.find -> Model.cost).
@@ -613,7 +660,7 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 			// member ModelFinder uses; registryPrices also tolerates a missing or failing find.
 			const prices = registryPrices(attempt(() => ctx.modelRegistry as unknown as ModelFinder));
 			apply({
-				usage: attempt(() => sessionUsage(ctx.getContextUsage())) ?? {},
+				usage: readUsage(),
 				cost: entries === undefined ? undefined : attempt(() => sessionCost(entries)),
 				tokens: entries === undefined ? undefined : attempt(() => sessionTokens(entries)),
 				estimate: entries === undefined ? undefined : attempt(() => estimateSessionCost(entries, prices)),
@@ -641,6 +688,7 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 		// still running when Fisi Dock loaded (a /reload) show from it; events
 		// that arrived first win, and a missing or unreadable file changes nothing.
 		readSubagents: () => {
+			readAgentsService();
 			void readPresenceTasks(presenceHome(), sessionId).then((tasks) => {
 				if (!disposed && subagents.seed(tasks)) syncAgents();
 			}).catch(() => {});
@@ -694,6 +742,10 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 			wave.dispose();
 			disposed = true;
 			attempt(() => unobserveMode?.());
+			attempt(() => unobserveProfile?.());
+			attempt(() => unobserveAgents?.());
+			attempt(() => agentsService?.dispose?.());
+			agentsService = undefined;
 			attempt(() => modeAdapter?.dispose());
 			modeAdapter = undefined;
 			host = undefined;
