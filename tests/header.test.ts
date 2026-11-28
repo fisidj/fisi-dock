@@ -141,3 +141,15 @@ test("the narrow header ends with a full-width gray rule so the conversation bel
 	}
 	assert.deepEqual(renderNarrowHeader(model, 0), []);
 });
+
+test("narrow top row: tokens left before compaction after the percent, dropped first (gentle-shell-5-1 S4)", () => {
+	const model = (compaction: number | "off") => ({ ...narrow, session: { ...narrow.session, compaction } });
+	assert.deepEqual(plain(renderNarrowHeader(model(983_616), 64)).slice(0, 1), [" Año Nuevo Demo Project · main  ▰▰▱▱ 40% · 584k  $0.012  ●●●"]);
+	assert.deepEqual(plain(renderNarrowHeader(model("off"), 64)).slice(0, 1), [" Año Nuevo Demo Project · main  ▰▰▱▱ 40% · off  $0.012  ●●●"]);
+	assert.deepEqual(plain(renderNarrowHeader(model(983_616), 55)).slice(0, 1), [" Año Nuevo Demo Project · main  ▰▰▱▱ 40%  $0.012  ●●●"], "dropped before the cost and the dots");
+	const [line] = renderNarrowHeader(model(983_616), 64);
+	assert.ok(line.includes(`${fgCode(palette.muted)} · 584k`), "muted");
+	assert.deepEqual(plain(renderNarrowHeader(model(500_000), 64)).slice(0, 1), [" Año Nuevo Demo Project · main  ▰▰▱▱ 40% · 100k  $0.012  ●●●"]);
+	assert.ok(renderNarrowHeader(model(410_000), 64)[0].includes(`${fgCode(palette.amber)} · 10k`), "amber at 20% of the window or less");
+	assert.ok(renderNarrowHeader(model(300_000), 64)[0].includes(`${fgCode(palette.red)} · 0`), "red past the threshold");
+});

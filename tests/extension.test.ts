@@ -169,7 +169,7 @@ function simulate(
 	(pi.events as { emit?: (channel: string, data: unknown) => void }).emit = emitEvent;
 	fisiDock(pi as never);
 	const setEditor = (factory: unknown) => void (editorFactory = factory);
-	return { startHeader, parts, gentleHeader, gentleFooter, gentleParts, widgets, placements, commands, shortcuts, customs, notices, themes, selects, picks, ctx, tui, emit, emitEvent, handlers, channels, editorSets, setEditor };
+	return { pi: pi as Record<string, unknown>, startHeader, parts, gentleHeader, gentleFooter, gentleParts, widgets, placements, commands, shortcuts, customs, notices, themes, selects, picks, ctx, tui, emit, emitEvent, handlers, channels, editorSets, setEditor };
 }
 
 test("the extension takes over the header and Status slots and restores both on shutdown", () => {
@@ -348,6 +348,26 @@ test("nothing of pi-lens or the fork is read: no pilens:* channel, no lens hand-
 	assert.equal(sim.handlers.get("input"), undefined);
 	assert.equal((globalThis as Record<symbol, unknown>)[Symbol.for("gentle-pi.fisi-bridge")], undefined, "Fisi Dock never creates the fork's registry");
 	sim.emit("session_shutdown");
+});
+
+test("Pi's compaction settings give the top row its tokens left before compaction; no getSettings leaves the row as before (gentle-shell-5-1 S4)", async () => {
+	const git: Record<string, string> = { "rev-parse --abbrev-ref HEAD": "main\n", "status --porcelain=v1 -z": "", "diff --numstat -z HEAD": "" };
+	const exec: Exec = async (_command, args) => (git[args.join(" ")] === undefined ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: git[args.join(" ")], stderr: "" });
+	for (const [settings, expected] of [
+		[{ compaction: { reserveTokens: 16_384 } }, " app · main  ▰▰▱▱ 40% · 584k  $0.000"],
+		[{ compaction: { enabled: false } }, " app · main  ▰▰▱▱ 40% · off  $0.000"],
+		[undefined, " app · main  ▰▰▱▱ 40%  $0.000"],
+	] as const) {
+		const sim = simulate("E:\\DEV\\app", { ownsHost: () => false, exec });
+		if (settings) sim.pi.getSettings = () => settings;
+		sim.ctx.getContextUsage = (() => ({ tokens: 400_000, contextWindow: 1_000_000, percent: 40 })) as never;
+		sim.emit("session_start");
+		sim.widgets.get("fisi-dock")!(sim.tui);
+		const header = sim.parts.get("header") as { render(width: number): string[] };
+		await waitFor(() => plain(header.render(64)[0] ?? "").includes("main"));
+		assert.equal(plain(header.render(64)[0]), expected, JSON.stringify(settings));
+		sim.emit("session_shutdown");
+	}
 });
 
 test("without the wide rail (narrow fullscreen) the top row is Fisi Dock's own and the model line shows (S33, S8)", async () => {

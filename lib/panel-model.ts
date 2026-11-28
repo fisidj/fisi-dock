@@ -12,6 +12,8 @@ export interface SessionInfo {
 	contextPercent?: number;
 	tokensUsed?: number;
 	tokensMax?: number;
+	/** Tokens at which Pi compacts, or "off" when auto-compaction is disabled (gentle-shell-5-1 S4, live-data compactionThreshold); unknown when absent. */
+	compaction?: number | "off";
 	/** Gentle Shell's agent-model profile label (S99, lib/profile.ts); no row when absent. */
 	profile?: string;
 	/** The profile enables Gentle Shell 5.1's Controlled Engineering (gentle-shell-5-1 S3): `· controlled` after it. */

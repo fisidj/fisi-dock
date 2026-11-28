@@ -1,7 +1,7 @@
 import type { ColorMode } from "./look.ts";
 import { bold, fg, paint, palette, type Rgb } from "./palette.ts";
 import type { McpServerInfo, PanelModel } from "./panel-model.ts";
-import { contextColor, usageParts } from "./panel.ts";
+import { compactionHeadroom, contextColor, formatHeadroom, usageParts } from "./panel.ts";
 import { ellipsize, truncateToWidth, visibleWidth } from "./text.ts";
 
 // Design 07's top row carries only the project path. Model and effort live on
@@ -59,12 +59,16 @@ function narrowHeaderLines(model: PanelModel, width: number): string[] {
 	const pad = columns >= 2 ? " " : "";
 	const project = bold(fg(palette.text, session.project));
 	const segments: string[] = [];
+	// Tokens left before compaction (gentle-shell-5-1 S4): ` · 172k` after the percent, the first thing to go.
+	let headroom: { index: number; text: string } | undefined;
 	if (session.branch) segments.push(fg(palette.faint, " · ") + fg(palette.green, session.branch));
 	if (session.contextPercent !== undefined) {
 		const percent = Math.max(0, Math.min(100, session.contextPercent));
 		const on = percent > 0 ? Math.max(1, Math.round((percent / 100) * METER_CELLS)) : 0;
 		const bar = fg(contextColor(percent), "▰".repeat(on)) + fg(palette.faint, "▱".repeat(METER_CELLS - on));
 		segments.push(`${GAP}${bar} ${fg(palette.text, `${Math.round(percent)}%`)}`);
+		const left = compactionHeadroom(session);
+		if (left) headroom = { index: segments.length - 1, text: left === "off" ? fg(palette.muted, " · off") : fg(left.color, ` · ${formatHeadroom(left.left)}`) };
 	}
 	if (model.footer) {
 		const dollars = Number.isFinite(model.footer.cost) ? model.footer.cost : 0;
@@ -74,6 +78,11 @@ function narrowHeaderLines(model: PanelModel, width: number): string[] {
 	if (session.mcp?.length) segments.push(GAP + session.mcp.map((server) => fg(MCP_DOT[server.state] ?? palette.faint, "●")).join(""));
 	// S36: a full-width rule in the panel frame gray keeps the conversation below from blending in.
 	const rule = fg(palette.frame, "─".repeat(columns));
+	if (headroom) {
+		const full = segments.map((segment, index) => (index === headroom.index ? segment + headroom.text : segment));
+		const line = pad + project + full.join("");
+		if (visibleWidth(line) <= columns) return [line, rule];
+	}
 	for (let count = segments.length; count > 0; count--) {
 		const line = pad + project + segments.slice(0, count).join("");
 		if (visibleWidth(line) <= columns) return [line, rule];

@@ -3321,3 +3321,36 @@ test("S1 the panel digest changes with the sessions", () => {
 	assert.notEqual(panelDigest(withSessions([STRAY])), panelDigest(withSessions(undefined)));
 });
 
+
+// Gentle Shell 5.1's "N to compact" (gentle-shell-5-1 S4, design 01 option A).
+test("context row with a compaction threshold: one `┃` at the threshold, no 60%/85% marks, `N to compact` on one row at 47 columns", () => {
+	const session = (tokensUsed: number, compaction: number | "off") =>
+		sectionBody(renderPanel({ session: { project: "p", contextPercent: (tokensUsed / 200_000) * 100, tokensUsed, tokensMax: 200_000, compaction } }, 47), "session");
+	const row = session(12_100, 183_616).find((line) => line.includes("context"))!;
+	assert.match(row, /^│ context  ━[─]+┃[─]* 6% · 172k to compact │$/);
+	assert.ok(!row.includes("┼"), "the threshold replaces the 60%/85% marks");
+	assert.equal(visibleWidth(row), 47);
+	assert.equal(session(12_100, 183_616).filter((line) => line.includes("to compact")).length, 1, "one row");
+	assert.match(session(168_000, 183_616).find((line) => line.includes("context"))!, / 84% · 15\.6k to compact │$/);
+	assert.match(session(190_000, 183_616).find((line) => line.includes("context"))!, / 95% · 0 to compact │$/);
+	const off = session(80_000, "off").find((line) => line.includes("context"))!;
+	assert.match(off, / 40% · compact off │$/);
+	assert.ok(off.includes("┼") && !off.includes("┃"), "off keeps the 60%/85% marks");
+});
+
+test("context headroom colors: muted with more than 20% of the window left, amber at 20% or less, red at 0 (S4)", () => {
+	const row = (tokensUsed: number) =>
+		renderPanel({ session: { project: "p", contextPercent: (tokensUsed / 200_000) * 100, tokensUsed, tokensMax: 200_000, compaction: 183_616 } }, 47).find((line) => plain(line).includes("context"))!;
+	assert.ok(row(12_100).includes(`${palette.muted.join(";")}m172k to compact`));
+	assert.ok(row(150_000).includes(`${palette.amber.join(";")}m33.6k to compact`));
+	assert.ok(row(190_000).includes(`${palette.red.join(";")}m0 to compact`));
+});
+
+test("context row without a known threshold or token counts is as before (S4)", () => {
+	const lines = (session: PanelModel["session"]) => sectionBody(renderPanel({ session }, 47), "session").find((line) => line.includes("context"))!;
+	assert.equal(lines({ project: "p", contextPercent: 5, tokensUsed: 53_500, tokensMax: 1_000_000 }), lines({ project: "p", contextPercent: 5, tokensUsed: 53_500, tokensMax: 1_000_000, compaction: undefined }));
+	assert.match(lines({ project: "p", contextPercent: 5, compaction: 983_616 }), / 5% used │$/, "no token counts: no headroom");
+	for (const width of [30, 34, 47, 55]) {
+		for (const line of renderPanel({ session: { project: "p", contextPercent: 6, tokensUsed: 12_100, tokensMax: 200_000, compaction: 183_616 } }, width)) assert.ok(visibleWidth(line) <= width, `width ${width}`);
+	}
+});

@@ -8,6 +8,7 @@ import { headerPath, renderHeaderLine, renderNarrowHeader } from "../lib/header.
 import { readHeadsUpGit, readOddPlans } from "../lib/heads-up.ts";
 import {
 	agentsFromJobs,
+	compactionThreshold,
 	projectName,
 	sessionCost,
 	sessionTokens,
@@ -618,6 +619,15 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 			return terminal?.[SIDEBAR_STATE] ? frameUserLines(render, width, look().colors, look().frames, look().accent) : render(width);
 		},
 		readPi: () => {
+			// Context usage, and the token count at which Pi compacts from its settings, as
+			// Gentle Shell 5.1's status bar does (gentle-shell-5-1 S4); unknown leaves it out.
+			const readUsage = () => {
+				const context = attempt(() => ctx.getContextUsage());
+				const usage = attempt(() => sessionUsage(context)) ?? {};
+				const window = context?.contextWindow ?? attempt(() => ctx.model?.contextWindow);
+				const compaction = attempt(() => compactionThreshold((pi as { getSettings?(): unknown }).getSettings?.(), ctx.model, window));
+				return compaction === undefined || usage.contextPercent === undefined ? usage : { ...usage, compaction };
+			};
 			const entries = attempt(() => ctx.sessionManager.getEntries());
 			// Subscriptions (claude-bridge) record tokens at cost 0 (S37): the
 			// estimate prices them with Pi's registry (ModelRegistry.find -> Model.cost).
@@ -625,7 +635,7 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 			// member ModelFinder uses; registryPrices also tolerates a missing or failing find.
 			const prices = registryPrices(attempt(() => ctx.modelRegistry as unknown as ModelFinder));
 			apply({
-				usage: attempt(() => sessionUsage(ctx.getContextUsage())) ?? {},
+				usage: readUsage(),
 				cost: entries === undefined ? undefined : attempt(() => sessionCost(entries)),
 				tokens: entries === undefined ? undefined : attempt(() => sessionTokens(entries)),
 				estimate: entries === undefined ? undefined : attempt(() => estimateSessionCost(entries, prices)),

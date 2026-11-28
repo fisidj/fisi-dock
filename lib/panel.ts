@@ -72,6 +72,24 @@ export function formatTokens(count: number): string {
 	return `${value.toFixed(1).replace(/\.0$/, "")}${unit}`;
 }
 
+/** Tokens left before compaction (gentle-shell-5-1 S4): whole thousands from 100k, so `172k to compact` fits the rail. */
+export function formatHeadroom(count: number): string {
+	return count >= 100_000 && count < 1_000_000 ? `${Math.round(count / 1000)}k` : formatTokens(count);
+}
+
+/**
+ * Tokens left before Pi compacts and their color (gentle-shell-5-1 S4): muted with more than
+ * 20% of the window left, amber at 20% or less, red at 0; "off" when auto-compaction is
+ * disabled; undefined without a threshold or token counts.
+ */
+export function compactionHeadroom(session: SessionInfo): { left: number; color: Rgb } | "off" | undefined {
+	if (session.compaction === "off") return "off";
+	const { compaction, tokensUsed, tokensMax } = session;
+	if (compaction === undefined || !Number.isFinite(compaction) || tokensUsed === undefined || !tokensMax) return undefined;
+	const left = Math.max(0, compaction - tokensUsed);
+	return { left, color: left <= 0 ? palette.red : left <= tokensMax * 0.2 ? palette.amber : palette.muted };
+}
+
 /** An API-price estimate (S37): whole dollars from $10, cents below. */
 export function formatEstimate(dollars: number): string {
 	const cents = Math.round(Math.max(0, Number.isFinite(dollars) ? dollars : 0) * 100) / 100;
@@ -129,6 +147,8 @@ const KEY_CELLS = 9;
 const READOUT_CELLS = 13;
 /** A bar shorter than this takes its row alone and the readout moves under it. */
 const MIN_METER_CELLS = 16;
+/** With the longer `N to compact` readout (gentle-shell-5-1 S4) the bar may be this short and keep one row on the 47-column rail. */
+const MIN_HEADROOM_METER_CELLS = 10;
 /** Connection names past this many cells are cut, so the state words keep one column. */
 const CONNECTION_NAME_CAP = 12;
 /** The rail's mcp rows at most (S5), the `+N more` summary included: artboard 02's three servers plus one, and the summary keeps `+N more` and a count on the 47-column rail. */
@@ -138,16 +158,22 @@ const sessionKey = (label: string) => muted(label.padEnd(KEY_CELLS));
 
 /**
  * The context meter: one cell per column; filled cells a heavy `━` in `color`,
- * empty ones a thin faint `─`, with a faint `┼` on the cells holding 60% and 85%.
+ * empty ones a thin faint `─`, with a faint `┼` on the cells holding 60% and 85%; with a
+ * compaction `threshold` (percent of the window, gentle-shell-5-1 S4) one muted `┃` on its
+ * cell instead of those marks.
  */
-function contextMeter(percent: number, cells: number, color: Rgb): string {
+function contextMeter(percent: number, cells: number, color: Rgb, threshold?: number): string {
 	let filled = 0;
 	let empty = "";
+	const at = threshold === undefined ? -1 : Math.min(cells - 1, Math.floor((threshold / 100) * cells));
 	for (let index = 0; index < cells; index++) {
 		if (((index + 0.5) / cells) * 100 <= percent) filled++;
+		else if (threshold !== undefined) empty += index === at ? "┃" : "─";
 		else empty += CONTEXT_MARKS.some((mark) => Math.floor((mark / 100) * cells) === index) ? "┼" : "─";
 	}
-	return fg(color, "━".repeat(filled)) + fg(palette.faint, empty);
+	const mark = empty.indexOf("┃");
+	const rest = mark < 0 ? fg(palette.faint, empty) : fg(palette.faint, empty.slice(0, mark)) + fg(palette.muted, "┃") + fg(palette.faint, empty.slice(mark + 1));
+	return fg(color, "━".repeat(filled)) + rest;
 }
 
 /** The context row: the meter, then `5% · 53.5k/1M` (`5% used` without token counts) flush right, or under the bar when the bar would be too short. */
@@ -156,12 +182,22 @@ function contextRows(session: SessionInfo, width: number): Row[] {
 	const rounded = Math.round(percent);
 	const color = contextColor(rounded);
 	const used = session.tokensUsed;
-	const tokens = used !== undefined && session.tokensMax ? muted(" · ") + plainText(`${formatTokens(used)}/${formatTokens(session.tokensMax)}`) : muted(" used");
+	const headroom = compactionHeadroom(session);
+	// Gentle Shell 5.1's `N to compact` replaces the token totals (gentle-shell-5-1 S4).
+	const tokens =
+		headroom === "off"
+			? muted(" · compact off")
+			: headroom
+				? muted(" · ") + fg(headroom.color, `${formatHeadroom(headroom.left)} to compact`)
+				: used !== undefined && session.tokensMax
+					? muted(" · ") + plainText(`${formatTokens(used)}/${formatTokens(session.tokensMax)}`)
+					: muted(" used");
+	const threshold = headroom && headroom !== "off" && session.tokensMax ? ((session.compaction as number) / session.tokensMax) * 100 : undefined;
 	const readout = bold(fg(color, `${rounded}%`)) + tokens;
 	const readoutWidth = visibleWidth(readout);
 	const cells = width - KEY_CELLS - 1 - Math.max(READOUT_CELLS, readoutWidth);
-	if (cells >= MIN_METER_CELLS) return [{ text: sessionKey("context") + padEnd(contextMeter(percent, cells, color), width - KEY_CELLS - readoutWidth) + readout }];
-	return [{ text: sessionKey("context") + contextMeter(percent, Math.max(0, width - KEY_CELLS), color) }, { text: " ".repeat(Math.max(0, width - readoutWidth)) + readout }];
+	if (cells >= (headroom ? MIN_HEADROOM_METER_CELLS : MIN_METER_CELLS)) return [{ text: sessionKey("context") + padEnd(contextMeter(percent, cells, color, threshold), width - KEY_CELLS - readoutWidth) + readout }];
+	return [{ text: sessionKey("context") + contextMeter(percent, Math.max(0, width - KEY_CELLS), color, threshold) }, { text: " ".repeat(Math.max(0, width - readoutWidth)) + readout }];
 }
 
 /** Session cost, or tokens and the ≈ estimate (S37); the review state lives in the RDD section (S50). */
