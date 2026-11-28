@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PROFILE_BINDINGS, PROFILE_FOLLOW_ENV, PROFILE_FREEZE, PROFILE_OBSERVERS, PROFILE_STARTUP_NONE, observeProfileBindings, profileConfigHome, readControlledEngineering, readSessionProfile, readSessionProfileName } from "../lib/profile.ts";
 
+// These tests set follow mode explicitly where they need it; an inherited
+// GENTLE_PI_PROFILE_FOLLOW must not change the others.
+delete process.env.GENTLE_PI_PROFILE_FOLLOW;
+
 // Gentle Shell's in-process profile registries (S99), keyed by session id, as
 // lib/session-profile-binding.ts and lib/session-profile-freeze.ts keep them.
 function holder(parts: { bindings?: [string, unknown][]; startupNone?: string[]; frozen?: [string, unknown][] } = {}): Record<symbol, unknown> {

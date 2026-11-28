@@ -724,3 +724,26 @@ test("the tracker carries progress onto live rows of the tasks it knows; finishe
 	assert.equal(tracker.progress(new Map()), true, "a task the service no longer lists loses its progress");
 	assert.equal(tracker.agents(100_000).find((row) => row.id === "task:t1")?.progress, undefined);
 });
+
+test("progress the service reported before the task existed reaches its row once an event, the seed or a call creates it (S5)", () => {
+	const tracker = createSubagentTracker("s1", () => 100_000);
+	const progress = agentsProgress({ sessionId: "s1", agents: [serviceEntry("t1"), serviceEntry("t2")] }, "s1");
+	assert.equal(tracker.progress(progress), false, "no task yet: no row changed");
+	tracker.status(statusEvent("t1", "running", 1));
+	assert.deepEqual(tracker.agents(100_000).find((row) => row.id === "task:t1")?.progress, { tool: "edit", turns: 9, toolCalls: 23, tokens: 61_000, cost: 0.31 });
+	tracker.seed([{ id: "t2", agent: "explore", status: "running", startedAt: 90_000 }]);
+	assert.equal(tracker.agents(100_000).find((row) => row.id === "task:t2")?.progress?.tool, "edit", "a seeded task after /reload too");
+});
+
+test("a continuation drops the previous run's tool until the service reports the new run (S5)", () => {
+	const tracker = createSubagentTracker("s1", () => 100_000);
+	tracker.status(statusEvent("t1", "running", 1));
+	tracker.progress(agentsProgress({ sessionId: "s1", agents: [serviceEntry("t1")] }, "s1"));
+	tracker.status(statusEvent("t1", "completed", 2));
+	assert.equal(tracker.call("subagent_continue", { task_id: "t1", prompt: "go on" }, "c2"), true);
+	const row = tracker.agents(100_000).find((entry) => entry.id === "task:t1")!;
+	assert.equal(row.state, "running");
+	assert.deepEqual(row.progress, { turns: 9, toolCalls: 23, tokens: 61_000, cost: 0.31 }, "the tool goes, the totals stay");
+	tracker.progress(agentsProgress({ sessionId: "s1", agents: [serviceEntry("t1", { activeTool: "bash", turns: 10 })] }, "s1"));
+	assert.equal(tracker.agents(100_000).find((entry) => entry.id === "task:t1")?.progress?.tool, "bash");
+});

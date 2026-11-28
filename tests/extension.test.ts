@@ -16,6 +16,10 @@ import { SIDEBAR_CACHE, SIDEBAR_STATE } from "../lib/slot.ts";
 import { visibleWidth } from "../lib/text.ts";
 import { frameUserLines, USER_FRAME_HOOK } from "../lib/user-frame.ts";
 
+// The profile tests expect Gentle Shell's default (freeze) mode; an inherited
+// GENTLE_PI_PROFILE_FOLLOW must not change them.
+delete process.env.GENTLE_PI_PROFILE_FOLLOW;
+
 const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
 /** The wide rail's first two columns (sidebar-chrome): the divider, a neutral gray `│` or a blank where it fades out, then a blank. */
 const RAIL_PREFIX = /^(?:\x1b\[38;2;(\d+);\1;\1m│\x1b\[39m| ) /;

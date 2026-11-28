@@ -153,3 +153,11 @@ test("narrow top row: tokens left before compaction after the percent, dropped f
 	assert.ok(renderNarrowHeader(model(410_000), 64)[0].includes(`${fgCode(palette.amber)} · 10k`), "amber at 20% of the window or less");
 	assert.ok(renderNarrowHeader(model(300_000), 64)[0].includes(`${fgCode(palette.red)} · 0`), "red past the threshold");
 });
+
+test("narrow top row headroom color boundaries: 20% of the window left amber, one more muted; 1 amber, 0 red (S4)", () => {
+	const line = (used: number) => renderNarrowHeader({ ...narrow, session: { ...narrow.session, tokensUsed: used, compaction: 983_616 } }, 64)[0];
+	assert.ok(line(783_615).includes(`${fgCode(palette.muted)} · 200k`), "200,001 left: muted");
+	assert.ok(line(783_616).includes(`${fgCode(palette.amber)} · 200k`), "200,000 left: amber");
+	assert.ok(line(983_615).includes(`${fgCode(palette.amber)} · 1`), "1 left: amber");
+	assert.ok(line(983_616).includes(`${fgCode(palette.red)} · 0`), "0 left: red");
+});

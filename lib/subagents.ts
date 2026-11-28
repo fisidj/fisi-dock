@@ -319,7 +319,7 @@ export interface SubagentTracker {
 	details(tasks: SeedTask[]): boolean;
 	/** The run settled: no call is in flight, so calls still unmatched go; true when any went. */
 	settle(): boolean;
-	/** The agents service's progress by task id (gentle-shell-5-1 S5): known tasks take theirs, the others lose any; true when a row changed. */
+	/** The agents service's progress by task id (gentle-shell-5-1 S5): known tasks take theirs, the others lose any, and a task created later starts with the latest; true when a row changed. */
 	progress(byTask: Map<string, AgentProgress>): boolean;
 	/** Drops finished tasks older than the tail at `at`; true when any went. */
 	prune(at: number): boolean;
@@ -348,6 +348,8 @@ const LIVE = new Set<TaskStatus>(["running", "waiting"]);
 export function createSubagentTracker(sessionId: string, now: () => number): SubagentTracker {
 	const tasks = new Map<string, Task>();
 	const pending: Pending[] = [];
+	/** The agents service's latest progress by task id, for tasks created after it reported them (S5). */
+	let latest = new Map<string, AgentProgress>();
 	let order = 0;
 	const describe = (known: Task, call: SubagentCall | undefined) => {
 		if (!call) return;
@@ -372,6 +374,7 @@ export function createSubagentTracker(sessionId: string, now: () => number): Sub
 	const adopt = (id: string, callId?: string, fromCall = true): Task => {
 		const known = tasks.get(id);
 		if (known) return known;
+		const reported = latest.get(id);
 		const at = fromCall ? pendingFor(id, callId) : -1;
 		const taken = at >= 0 ? pending.splice(at, 1)[0] : undefined;
 		const created: Task = {
@@ -384,6 +387,8 @@ export function createSubagentTracker(sessionId: string, now: () => number): Sub
 			provisional: taken !== undefined,
 			...(taken ? { calledAt: taken.at } : {}),
 		};
+		// The service may report a task before an event, the presence seed or a call creates it (S5).
+		if (reported) created.progress = { ...reported };
 		describe(created, taken?.call);
 		tasks.set(id, created);
 		return created;
@@ -480,6 +485,11 @@ export function createSubagentTracker(sessionId: string, now: () => number): Sub
 					known.startedAt = undefined;
 					known.calledAt = now();
 					known.provisional = true;
+					// The previous run's tool no longer runs; the service reports the new run's (S5).
+					if (known.progress?.tool !== undefined) {
+						const { tool: _done, ...rest } = known.progress;
+						known.progress = rest;
+					}
 				}
 				return true;
 			}
@@ -570,6 +580,7 @@ export function createSubagentTracker(sessionId: string, now: () => number): Sub
 			return dropped;
 		},
 		progress(byTask) {
+			latest = byTask;
 			let changed = false;
 			for (const known of tasks.values()) {
 				const next = byTask.get(known.id);

@@ -3393,3 +3393,12 @@ test("short screens: the `↳` progress lines go with the other detail lines; th
 	assert.equal(short.filter((line) => line.includes("↳")).length, 0, short.join("\n"));
 	assert.ok(short.some((line) => /agents ─+ \$1\.24 ─╮/.test(line)), "the total stays");
 });
+
+test("headroom color boundaries: 20% of the window left is amber, one token more is muted; 1 left is amber, 0 is red (S4)", () => {
+	const row = (tokensUsed: number) =>
+		renderPanel({ session: { project: "p", contextPercent: (tokensUsed / 200_000) * 100, tokensUsed, tokensMax: 200_000, compaction: 183_616 } }, 47).find((line) => plain(line).includes("context"))!;
+	assert.ok(row(143_615).includes(`${palette.muted.join(";")}m40k to compact`), "40,001 left: muted");
+	assert.ok(row(143_616).includes(`${palette.amber.join(";")}m40k to compact`), "40,000 left: amber");
+	assert.ok(row(183_615).includes(`${palette.amber.join(";")}m1 to compact`), "1 left: amber");
+	assert.ok(row(183_616).includes(`${palette.red.join(";")}m0 to compact`), "0 left: red");
+});
