@@ -3,8 +3,8 @@
 // go quiet. This test checks that every gentle-pi.* key Fisi Dock reads still exists in a
 // Gentle Shell package (gentle-pi, the one `gentle-shell --link` loads). It proves the key
 // exists, not the shape of the data behind it. The default run reads a pinned fixture
-// (tests/fixtures/gentle-shell-4.8.0): a hand-written pin of the names Fisi Dock reads, as of
-// Gentle Shell 4.8.0, not source text copied from that release. It is kept independent of
+// (tests/fixtures/gentle-shell-5.1.0): a hand-written pin of the names Fisi Dock reads, as of
+// Gentle Shell 5.1.0, not source text copied from that release. It is kept independent of
 // READ_KEYS and PROMPT_PIECES, so it never depends on this machine's PATH, npm, home or
 // Gentle Shell version, and a key added only on Fisi Dock's side fails it. It proves the
 // scanner works and that the pinned names still match what Fisi Dock reads; it does not prove
@@ -170,6 +170,7 @@ const READ_KEYS = [
 	"gentle-pi.experimental-sidebar.state",
 	"gentle-pi.odd-phase-registry",
 	"gentle-pi.prompt-owner",
+	"gentle-pi:session-profile-binding-observers",
 	"gentle-pi:session-profile-bindings",
 	"gentle-pi:session-profile-freeze",
 	"gentle-pi:session-profile-startup-none",
@@ -199,8 +200,8 @@ function missingPromptPieces(dir: string): string[] {
 	return missing.sort();
 }
 
-// The pinned Gentle Shell 4.8.0 names: a hand-written fixture kept in the repository, never built from READ_KEYS or PROMPT_PIECES, and not a copy of upstream source.
-const PINNED_GENTLE_SHELL = join(import.meta.dirname, "fixtures", "gentle-shell-4.8.0");
+// The pinned Gentle Shell 5.1.0 names: a hand-written fixture kept in the repository, never built from READ_KEYS or PROMPT_PIECES, and not a copy of upstream source.
+const PINNED_GENTLE_SHELL = join(import.meta.dirname, "fixtures", "gentle-shell-5.1.0");
 
 // Generated packages, written to a temp folder, for the scanner's negative tests only: they lose a key or a piece on purpose.
 const FIXTURES: string[] = [];
@@ -224,8 +225,8 @@ function pinnedFiles(keys: string[] = READ_KEYS, pieces: [string, string[]][] = 
 	return files;
 }
 
-test("the hand-written Gentle Shell 4.8.0 pin still names every key and prompt piece Fisi Dock reads (not proof of upstream compatibility: only the opt-in installed check is)", () => {
-	assert.equal(JSON.parse(readFileSync(join(PINNED_GENTLE_SHELL, "package.json"), "utf8")).version, "4.8.0");
+test("the hand-written Gentle Shell 5.1.0 pin still names every key and prompt piece Fisi Dock reads (not proof of upstream compatibility: only the opt-in installed check is)", () => {
+	assert.equal(JSON.parse(readFileSync(join(PINNED_GENTLE_SHELL, "package.json"), "utf8")).version, "5.1.0");
 	assert.deepEqual(missingKeys(gentlePiKeys(FISI_DOCK_DIR), gentlePiKeys(PINNED_GENTLE_SHELL)), []);
 	assert.deepEqual(missingPromptPieces(PINNED_GENTLE_SHELL), []);
 	assert.ok(!gentlePiKeys(PINNED_GENTLE_SHELL).has("gentle-pi.only-in-a-test"), "a key only a test file defines does not count");

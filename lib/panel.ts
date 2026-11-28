@@ -174,7 +174,14 @@ function costText(footer: FooterInfo): string {
 /** The profile with the cost flush right; without a profile the cost keeps a row of its own. */
 function profileRows(session: SessionInfo, width: number, footer?: FooterInfo): Row[] {
 	const cost = footer ? costText(footer) : "";
-	if (session.profile) return [{ text: spread(sessionKey("profile") + plainText(session.profile), cost, width) }];
+	if (session.profile) {
+		const left = sessionKey("profile") + plainText(session.profile);
+		// Controlled Engineering (gentle-shell-5-1 S3): the word, then its short form, then none, always before the cost goes.
+		const marks = session.controlled ? [muted(" · ") + fg(palette.teal, "controlled"), muted(" · ") + fg(palette.teal, "ctrl")] : [];
+		const room = width - (cost ? visibleWidth(cost) + 1 : 0);
+		const mark = marks.find((candidate) => visibleWidth(left) + visibleWidth(candidate) <= room) ?? "";
+		return [{ text: spread(left + mark, cost, width) }];
+	}
 	return footer ? [{ text: ellipsize(sessionKey("cost") + cost, width) }] : [];
 }
 

@@ -407,6 +407,18 @@ test("session profile row: Gentle Shell's label with the cost flush right; witho
 	assert.match(long.find((line) => line.includes("profile"))!, /^│ profile  a-very-long-profile-name-t… \$0\.127 │$/, "the profile is cut before the cost");
 });
 
+test("Controlled Engineering on the profile row: `· controlled` in teal, `· ctrl` when short, then dropped before the cost (gentle-shell-5-1 S3)", () => {
+	const row = (profile: string, width: number, controlled = true) =>
+		renderPanel({ session: { project: "p", profile, controlled }, footer: { cost: 0.012 } }, width).find((line) => plain(line).includes("profile"))!;
+	assert.match(plain(row("claude", 47)), /^│ profile  claude · controlled +\$0\.012 │$/);
+	assert.ok(row("claude", 47).includes("[38;2;95;212;224mcontrolled"), "controlled is teal");
+	assert.match(plain(row("claude (session)", 47)), /^│ profile  claude \(session\) · ctrl +\$0\.012 │$/);
+	assert.match(plain(row("claude-opus-team", 47)), /^│ profile  claude-opus-team · ctrl +\$0\.012 │$/);
+	assert.match(plain(row("claude-opus-team (session)", 47)), /^│ profile  claude-opus-team \(session\) +\$0\.012 │$/, "dropped before the cost");
+	assert.match(plain(row("claude", 47, false)), /^│ profile  claude +\$0\.012 │$/, "off: as today");
+	for (const width of [20, 30, 47]) assert.equal(visibleWidth(row("claude-opus-team (session)", width)), width);
+});
+
 // --- the grouped session section (design session-section/02, artboard 02) -----------------
 
 /** The artboard's states (a)-(e), as its script draws them; (a) is the user's setup with 3 saves. */

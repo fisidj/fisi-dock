@@ -23,7 +23,7 @@ import { installLoadedBox } from "../lib/loaded-box.ts";
 import { FISI_DOCK_THEMES, type Look, lookKey, themeNameFor } from "../lib/look.ts";
 import { MCP_GRACE_MS, mcpConfigPaths, mcpServerStates, readMcpServerNames } from "../lib/mcp.ts";
 import { memoryCallEnd, memoryInfo, NO_MEMORY_CALLS } from "../lib/memory.ts";
-import { readSessionProfile } from "../lib/profile.ts";
+import { observeProfileBindings, profileConfigHome, readControlledEngineering, readSessionProfile, readSessionProfileName } from "../lib/profile.ts";
 import { createOddTracker, type OddTracker } from "../lib/odd-timeline.ts";
 import { readOrbMotion } from "../lib/orbs.ts";
 import { agentLive, renderAgentsCard, renderDock, renderRail, renderTodoCard } from "../lib/panel.ts";
@@ -519,7 +519,19 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 	// Agent-model profile (S99): an in-process read of Gentle Shell's registries,
 	// with the Pi reads and on the idle refresh, so a /gentle:profiles switch or
 	// clear shows within one tick.
-	const readProfile = () => apply({ profile: attempt(() => readSessionProfile(sessionId)) });
+	// Gentle Shell 5.1 (gentle-shell-5-1 S2, S3): its binding observers report a
+	// profile change at once, and profiles.json says whether the profile enables
+	// Controlled Engineering; older versions keep the refresh above.
+	const profileHome = attempt(() => profileConfigHome(process.env, homedir()));
+	const readProfile = () => {
+		const profile = attempt(() => readSessionProfile(sessionId));
+		const name = profile === undefined ? undefined : attempt(() => readSessionProfileName(sessionId));
+		const controlled = name !== undefined && profileHome !== undefined && attempt(() => readControlledEngineering(profileHome, name)) === true;
+		apply({ profile, controlled });
+	};
+	const unobserveProfile = attempt(() => observeProfileBindings(sessionId, () => {
+		if (!disposed) readProfile();
+	}));
 	// Idle refresh (S34a): with no run active and our panel, strip or header on
 	// screen (Gentle Shell's sidebar state on the host terminal), git changes,
 	// heads-up git data, plans and the MCP and Engram state are re-read. Through the same serial
@@ -694,6 +706,7 @@ function startLive(pi: ExtensionAPI, ctx: ExtensionContext, look: () => Look, sk
 			wave.dispose();
 			disposed = true;
 			attempt(() => unobserveMode?.());
+			attempt(() => unobserveProfile?.());
 			attempt(() => modeAdapter?.dispose());
 			modeAdapter = undefined;
 			host = undefined;

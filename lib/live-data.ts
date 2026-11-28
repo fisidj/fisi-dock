@@ -260,6 +260,8 @@ export interface LiveParts {
 	usage?: Pick<SessionInfo, "contextPercent" | "tokensUsed" | "tokensMax">;
 	/** Gentle Shell's agent-model profile label (S99), from lib/profile.ts readSessionProfile. */
 	profile?: string;
+	/** The profile enables Controlled Engineering (gentle-shell-5-1 S3), from lib/profile.ts readControlledEngineering. */
+	controlled?: boolean;
 	todo?: TodoInfo;
 	odd?: OddInfo;
 	agents?: AgentInfo[];
@@ -410,6 +412,7 @@ function snapshotOf(parts: LiveParts, now: number): PanelModel {
 		...(parts.ahead !== undefined ? { ahead: parts.ahead } : {}),
 		...parts.usage,
 		...(parts.profile ? { profile: parts.profile } : {}),
+		...(parts.profile && parts.controlled ? { controlled: true } : {}),
 		...(parts.mcp ? { mcp: parts.mcp } : {}),
 		...(parts.memory ? { memory: parts.memory } : {}),
 		...(parts.skills ? { skills: { list: parts.skills, ...(parts.skillsOpen ? { open: true } : {}), ...(parts.skillsKey ? { key: parts.skillsKey } : {}) } } : {}),

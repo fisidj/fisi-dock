@@ -14,6 +14,8 @@ export interface SessionInfo {
 	tokensMax?: number;
 	/** Gentle Shell's agent-model profile label (S99, lib/profile.ts); no row when absent. */
 	profile?: string;
+	/** The profile enables Gentle Shell 5.1's Controlled Engineering (gentle-shell-5-1 S3): `· controlled` after it. */
+	controlled?: boolean;
 	/** Configured MCP servers in config order (S32): one row each; [] is no MCP config (a muted `none configured` row); no row while absent (not read yet). */
 	mcp?: McpServerInfo[];
 	/** Engram, the memory row of the connections group (lib/memory.ts); no row while absent (Pi's tool list unreadable). */
