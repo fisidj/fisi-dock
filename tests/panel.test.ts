@@ -411,7 +411,7 @@ test("Controlled Engineering on the profile row: `· controlled` in teal, `· ct
 	const row = (profile: string, width: number, controlled = true) =>
 		renderPanel({ session: { project: "p", profile, controlled }, footer: { cost: 0.012 } }, width).find((line) => plain(line).includes("profile"))!;
 	assert.match(plain(row("claude", 47)), /^│ profile  claude · controlled +\$0\.012 │$/);
-	assert.ok(row("claude", 47).includes("[38;2;95;212;224mcontrolled"), "controlled is teal");
+	assert.ok(row("claude", 47).includes(`${palette.teal.join(";")}mcontrolled`), "controlled is teal");
 	assert.match(plain(row("claude (session)", 47)), /^│ profile  claude \(session\) · ctrl +\$0\.012 │$/);
 	assert.match(plain(row("claude-opus-team", 47)), /^│ profile  claude-opus-team · ctrl +\$0\.012 │$/);
 	assert.match(plain(row("claude-opus-team (session)", 47)), /^│ profile  claude-opus-team \(session\) +\$0\.012 │$/, "dropped before the cost");
@@ -3382,4 +3382,14 @@ test("/dock adds the tool calls to the progress line (S5)", () => {
 	assert.ok(dock.some((line) => line.includes("↳ edit · 9 turns · 23 tools · 61k · $0.31")), dock.join("\n"));
 	const rail = renderPanel({ session: { project: "p" }, agents }, 64).map(plain);
 	assert.ok(rail.some((line) => line.includes("↳ edit · 9 turns · 61k · $0.31")) && !rail.some((line) => line.includes("23 tools")), "the rail leaves the tool calls to /dock");
+});
+
+test("short screens: the `↳` progress lines go with the other detail lines; the cost stays on the rule (S5)", () => {
+	const progress = { tool: "edit", turns: 9, tokens: 61_000, cost: 0.31 };
+	const model: PanelModel = { session: { project: "p", contextPercent: 5 }, agents: ["a", "b", "c", "d"].map((name) => ({ name, task: `task ${name}`, state: "running" as const, progress })) };
+	const natural = renderPanel(model, 45).length;
+	assert.equal(renderRail(model, 47, { maxRows: natural }).map(plain).filter((line) => line.includes("↳")).length, 4, "they fit: they stay");
+	const short = renderRail(model, 47, { maxRows: natural - 2 }).map(plain);
+	assert.equal(short.filter((line) => line.includes("↳")).length, 0, short.join("\n"));
+	assert.ok(short.some((line) => /agents ─+ \$1\.24 ─╮/.test(line)), "the total stays");
 });

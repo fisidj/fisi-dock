@@ -745,7 +745,7 @@ function progressRow(agent: AgentInfo, width: number, detail: boolean): Row | un
 	return { text: ellipsize(`  ${fg(palette.faint, "↳")} ${pieces.join(muted(" · "))}`, width) };
 }
 
-function agentsSection(agents: AgentInfo[], width: number, spinner?: number, cap = LIST_CAP, now?: number, detail = false): Section | undefined {
+function agentsSection(agents: AgentInfo[], width: number, spinner?: number, cap = LIST_CAP, now?: number, detail = false, progressLines = true): Section | undefined {
 	if (agents.length === 0) return undefined;
 	const rows = agents.slice(0, cap).flatMap((agent) => {
 		const row = {
@@ -753,7 +753,7 @@ function agentsSection(agents: AgentInfo[], width: number, spinner?: number, cap
 			// A task waiting for the user stands out like a review that needs an OK (S87).
 			...(agent.state === "waiting" ? { highlight: true } : {}),
 		};
-		const progress = progressRow(agent, width, detail);
+		const progress = progressLines ? progressRow(agent, width, detail) : undefined;
 		return progress ? [row, progress] : [row];
 	});
 	// The live subagents' cost so far (S5), on the top rule when above 0.
@@ -1019,6 +1019,8 @@ interface Shape {
 	sessions: boolean;
 	/** The `│` rows between ODD steps and between RDD reviews. */
 	spacers: boolean;
+	/** The `↳` progress line under each live agent (gentle-shell-5-1 S5); it goes with the other detail lines. */
+	agentProgress: boolean;
 	/** The muted line under each finished ODD step (S60); the active step keeps its own until `rdd` drops. */
 	oddDetails: boolean;
 	/** The muted line under each finished RDD review (S62); a running review keeps its own while RDD shows. */
@@ -1037,13 +1039,13 @@ interface Shape {
 
 /** Full panel first, then one more part left out per step, sessions first; the logo, session, heads-up, ODD, todo (even empty, S94) and agents never drop (S38, S52). Each step names its sections, so it holds in any order (look-more S6). */
 const SHAPES: Shape[] = [
-	{ sessions: true, spacers: true, oddDetails: true, rddDetails: true, ciDetails: true, changes: true, settledCi: true, ci: true, rdd: true },
-	{ sessions: false, spacers: true, oddDetails: true, rddDetails: true, ciDetails: true, changes: true, settledCi: true, ci: true, rdd: true },
-	{ sessions: false, spacers: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: true, settledCi: true, ci: true, rdd: true },
-	{ sessions: false, spacers: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: false, settledCi: true, ci: true, rdd: true },
-	{ sessions: false, spacers: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: false, settledCi: false, ci: true, rdd: true },
-	{ sessions: false, spacers: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: false, settledCi: false, ci: false, rdd: true },
-	{ sessions: false, spacers: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: false, settledCi: false, ci: false, rdd: false },
+	{ sessions: true, spacers: true, agentProgress: true, oddDetails: true, rddDetails: true, ciDetails: true, changes: true, settledCi: true, ci: true, rdd: true },
+	{ sessions: false, spacers: true, agentProgress: true, oddDetails: true, rddDetails: true, ciDetails: true, changes: true, settledCi: true, ci: true, rdd: true },
+	{ sessions: false, spacers: false, agentProgress: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: true, settledCi: true, ci: true, rdd: true },
+	{ sessions: false, spacers: false, agentProgress: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: false, settledCi: true, ci: true, rdd: true },
+	{ sessions: false, spacers: false, agentProgress: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: false, settledCi: false, ci: true, rdd: true },
+	{ sessions: false, spacers: false, agentProgress: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: false, settledCi: false, ci: false, rdd: true },
+	{ sessions: false, spacers: false, agentProgress: false, oddDetails: false, rddDetails: false, ciDetails: false, changes: false, settledCi: false, ci: false, rdd: false },
 ];
 
 /** Light is drawn in vivid, then painted (look-more S5). */
@@ -1075,7 +1077,7 @@ function panelLines(moving: PanelModel, width: number, options: PanelOptions): s
 			odd: () => oddSection(model.odd, inner, shape.spacers, options.oddExpanded, !shape.rdd, shape.oddDetails),
 			rdd: () => (shape.rdd ? rddSection(model.rdd, model.footer?.rdd, inner, shape.spacers, model.spinner, shape.rddDetails, colors) : undefined),
 			ci: () => ((ciUrgent ? shape.ci : shape.settledCi) ? ciSection(model.ci, inner, shape.ciDetails, model.spinner) : undefined),
-			agents: () => model.agents && agentsSection(model.agents, inner, model.spinner, options.listsExpanded ? Infinity : LIST_CAP, options.now, options.listsExpanded),
+			agents: () => model.agents && agentsSection(model.agents, inner, model.spinner, options.listsExpanded ? Infinity : LIST_CAP, options.now, options.listsExpanded, shape.agentProgress),
 			sessions: () => (shape.sessions ? sessionsSection(model.sessions, inner, model.spinner, options.listsExpanded ? Infinity : SESSIONS_CAP, colors) : undefined),
 			todo: () => (model.todo && todoSection(model.todo, inner, options.todoExpanded, model.spinner, false, colors, accent)) || emptyTodoSection(inner),
 			changes: () => (shape.changes ? model.changes && changesSection(model.changes, inner, options.listsExpanded ? Infinity : LIST_CAP) : undefined),
